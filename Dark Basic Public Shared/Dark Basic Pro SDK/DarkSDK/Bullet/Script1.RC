@@ -61,12 +61,11 @@ BEGIN
     IDS_STRING6             "ODE SET WORLD STEP%F%?ODE_SetWorldStep@@YAXM@Z%"
     IDS_STRING7             "ODE SET WORLD QUICK STEP NUM ITERATIONS%L%?ODE_SetWorldQuickStepNumIterations@@YAXH@Z%"
     IDS_STRING8             "ODE SET STEP MODE%L%?ODE_SetStepMode@@YAXH@Z%"
-    IDS_STRING9             "ODE CREATE STATIC SPHERE%L%ODE_CreateStaticSphere@@YAXH@Z%"
+    IDS_STRING9             "ODE CREATE STATIC SPHERE%L%?ODE_CreateStaticSphere@@YAXH@Z%"
     IDS_STRING10            "ODE CREATE STATIC BOX%L%?ODE_CreateStaticBox@@YAXH@Z%"
     IDS_STRING11            "ODE CREATE STATIC TRIANGLE MESH%L%?ODE_CreateStaticTriangleMesh@@YAXH@Z%"
     IDS_STRING12            "ODE CREATE DYNAMIC SPHERE%L%?ODE_CreateDynamicSphere@@YAXH@Z%"
     IDS_STRING13            "ODE CREATE DYNAMIC BOX%L%?ODE_CreateDynamicBox@@YAXH@Z%"
-    IDS_STRING14            "ODE CREATE DYNAMIC BOX%LFFF%?ODE_CreateDynamicBox@@YAXHMMM@Z%"
     IDS_STRING15            "ODE CREATE DYNAMIC TRIANGLE MESH%L%?ODE_CreateDynamicTriangleMesh@@YAXH@Z%"
 END
 
@@ -138,7 +137,7 @@ BEGIN
     IDS_STRING67            "ODE END%0%?ODE_End@@YAXXZ%"
     IDS_STRING68            "ODE ADD FORCE%LFFFFFF%?ODE_AddBodyForce@@YAXHMMMMMM@Z%"
     IDS_STRING69            "ODE GET BODY HEIGHT[%FL%?ODE_GetBodyHeight@@YAKH@Z%"
-    IDS_STRING70            "ODE Create Hinge Joint%LLFFFFFF%ODE_CreateHingeJoint@@YAXHHHMMMMMM@Z%"
+    IDS_STRING70            "ODE Create Hinge Joint%LLFFFFFF%?ODE_CreateHingeJoint@@YAXHHHMMMMMM@Z%"
     IDS_STRING71            "ODE GET BODY ADJUSTMENT X[%FL%?ODE_GetBodyAdjustmentX@@YAKH@Z%"
     IDS_STRING72            "ODE GET BODY ADJUSTMENT Y[%FL%?ODE_GetBodyAdjustmentY@@YAKH@Z%"
     IDS_STRING73            "ODE GET BODY ADJUSTMENT Z[%FL%?ODE_GetBodyAdjustmentZ@@YAKH@Z%"

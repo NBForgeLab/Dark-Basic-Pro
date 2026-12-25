@@ -2,6 +2,7 @@ project(DBPPluginFile LANGUAGES C CXX)
 
 set(FILE_SOURCES
     CFileC.cpp
+    FileDescriptor.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core/globstruct.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error/CError.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/DarkSDK/File/File.rc"

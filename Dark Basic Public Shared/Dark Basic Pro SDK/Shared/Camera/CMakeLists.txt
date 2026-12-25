@@ -2,6 +2,7 @@ project(DBPPluginCamera LANGUAGES C CXX)
 
 set(CAMERA_SOURCES
     CCameraC.cpp
+    CameraDescriptor.cpp
     CCameraDataC.cpp
     CCameraManagerC.cpp
     Stereoscopics.cpp

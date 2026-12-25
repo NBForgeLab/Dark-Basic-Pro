@@ -2,6 +2,7 @@ project(DBPPluginImage LANGUAGES C CXX)
 
 set(IMAGE_SOURCES
     CImageC.cpp
+    ImageDescriptor.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core/globstruct.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error/CError.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/DarkSDK/Image/Image.rc"
@@ -22,6 +23,11 @@ target_compile_definitions(dbp_plugin_image PRIVATE
     DIRECTINPUT_VERSION=0x0800
     _MBCS
     _CRT_SECURE_NO_WARNINGS
+    # Iterator debugging off for the whole target: CImageC.cpp has always
+    # built this way, and mixing levels across TUs breaks the link
+    # (LNK2038 _ITERATOR_DEBUG_LEVEL). Extends the file's setting to the
+    # shared TUs (globstruct/CError copies) compiled into this DLL only.
+    _HAS_ITERATOR_DEBUGGING=0
 )
 
 target_include_directories(dbp_plugin_image PUBLIC

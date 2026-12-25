@@ -2,6 +2,7 @@ project(DBPPluginFTP LANGUAGES C CXX)
 
 set(FTP_SOURCES
     CFTPC.cpp
+    FTPDescriptor.cpp
     HTTPComm.cpp
     ftp.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core/globstruct.cpp"

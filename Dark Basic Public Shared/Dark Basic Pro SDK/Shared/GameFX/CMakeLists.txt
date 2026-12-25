@@ -2,6 +2,7 @@ project(DBPPluginGameFX LANGUAGES C CXX)
 
 set(GAMEFX_SOURCES
     GameFX.cpp
+    GameFXDescriptor.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core/globstruct.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error/CError.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/DarkSDKMore/GameFX/GameFX.rc"

@@ -69,6 +69,7 @@ DARKSDK D3DXVECTOR2		GetVector2 							( int iID );
 DARKSDK D3DXVECTOR3		GetVector3 							( int iID );
 DARKSDK D3DXVECTOR4		GetVector4 							( int iID );
 DARKSDK D3DXMATRIX		GetMatrix							( int iID );
+DARKSDK SDK_FLOAT		GetMatrixElement					( int iMatrix, int iElement );
 DARKSDK int				GetExist							( int iID );
 
 DARKSDK bool			CheckTypeIsValid					( int iID, int iType );

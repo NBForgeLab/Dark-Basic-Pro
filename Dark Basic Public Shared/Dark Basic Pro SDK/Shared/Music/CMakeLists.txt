@@ -3,6 +3,7 @@ project(DBPPluginMusic LANGUAGES C CXX)
 set(MUSIC_SOURCES
     BasePlayer.cpp
     CMusicC.cpp
+    MusicDescriptor.cpp
     CMusicManagerC.cpp
     CdPlayer.cpp
     MidiPlayer.cpp

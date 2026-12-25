@@ -2,6 +2,7 @@ project(DBPPluginBasic2D LANGUAGES C CXX)
 
 set(BASIC2D_SOURCES
     CBasic2DC.cpp
+    Basic2DDescriptor.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core/globstruct.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error/CError.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/DarkSDK/Basic2D/Basic2D.rc"

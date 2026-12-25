@@ -100,6 +100,8 @@ DARKSDK LPDIRECT3DSURFACE9	Make									( int iID, int iWidth, int iHeight );
 //////////////////////////////////////////////////////////////////////////////////
 
 DARKSDK void				CreateBitmap							( int iID, int iWidth, int iHeight );
+DARKSDK void				CreateBitmapEx							( int iID, int iWidth, int iHeight, int iSystemMemoryMode );
+DARKSDK void				CreateBitmapEx							( int iID, int iWidth, int iHeight, int iSystemMemoryMode, int iSilentError );
 DARKSDK void 				LoadBitmap 								( char* szFilename, int iID );
 DARKSDK void 				SaveBitmap 								( char* szFilename, int iID );
 DARKSDK void 				LoadBitmapEx 							( char* szFilename );

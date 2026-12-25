@@ -2,6 +2,7 @@ project(DBPPluginVectors LANGUAGES C CXX)
 
 set(VECTORS_SOURCES
     cVectorC.cpp
+    VectorsDescriptor.cpp
     cVectorManagerC.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core/globstruct.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error/CError.cpp"

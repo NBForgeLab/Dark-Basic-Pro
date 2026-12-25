@@ -3,6 +3,7 @@ project(DBPPluginSpecialEffects LANGUAGES C CXX)
 set(SPECIALEFFECTS_SOURCES
     CBaseParticleC.cpp
     CParticleC.cpp
+    ParticlesDescriptor.cpp
     CParticleManagerC.cpp
     CPositionC.cpp
     CSnowC.cpp

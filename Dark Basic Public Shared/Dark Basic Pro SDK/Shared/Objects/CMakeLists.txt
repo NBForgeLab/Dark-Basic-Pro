@@ -3,6 +3,7 @@ project(DBPPluginObjects LANGUAGES C CXX)
 set(OBJECTS_SOURCES
     CObjectManagerC.cpp
     CObjectsC.cpp
+    Basic3DDescriptor.cpp
     CPositionC.cpp
     CSG.cpp
     Collision.cpp

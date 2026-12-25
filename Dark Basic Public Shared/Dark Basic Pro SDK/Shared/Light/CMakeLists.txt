@@ -2,6 +2,7 @@ project(DBPPluginLight LANGUAGES C CXX)
 
 set(LIGHT_SOURCES
     CLightC.cpp
+    LightDescriptor.cpp
     CLightManagerC.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core/globstruct.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error/CError.cpp"

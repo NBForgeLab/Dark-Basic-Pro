@@ -73,6 +73,7 @@ DARKSDK void	StopExecutable					( DWORD hIndiExecuteFileProcess );
 
 DARKSDK void	WriteFilemapValue				( DWORD_PTR pFilemapname, DWORD dwValue );
 DARKSDK void	WriteFilemapString				( DWORD_PTR pFilemapname, DWORD_PTR pString );
+DARKSDK void	WriteFilemap					( DWORD_PTR pFilemapname, DWORD dwValue, DWORD_PTR pString, int iWriteType );
 DARKSDK DWORD	ReadFilemapValue				( DWORD_PTR pFilemapname );
 DARKSDK DWORD_PTR ReadFilemapString( DWORD_PTR pDestStr, DWORD_PTR pFilemapname );
 

@@ -16,8 +16,11 @@
 #include <D3DX9.h>
 #include <d3d9types.h>
 
-#define WIN32_LEAN_AND_MEAN 
-#define _HAS_ITERATOR_DEBUGGING 0
+#define WIN32_LEAN_AND_MEAN
+
+// NOTE: iterator debugging for the Sprites target is disabled target-wide
+// in CMakeLists.txt (matching this file's historical setting) so every TU
+// in DBProSpritesDebug.dll links with a consistent _ITERATOR_DEBUG_LEVEL.
 
 #include <windows.h>   
 #include <windowsx.h>

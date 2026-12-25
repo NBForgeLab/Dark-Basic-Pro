@@ -4,6 +4,7 @@ set(SPRITES_SOURCES
     CSpriteManagerC.cpp
     CSprites2C.cpp
     CSpritesC.cpp
+    SpritesDescriptor.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core/globstruct.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error/CError.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/DarkSDK/Sprites/Sprites.rc"
@@ -36,6 +37,11 @@ target_compile_definitions(dbp_plugin_sprites PRIVATE
     WIN32
     _WINDOWS
     _MBCS
+    # Iterator debugging off for the whole target: CSpriteManagerC.h has
+    # always built this way, and mixing levels across TUs breaks the link
+    # (LNK2038 _ITERATOR_DEBUG_LEVEL). Extends the header's setting to the
+    # shared TUs (globstruct/CError copies) compiled into this DLL only.
+    _HAS_ITERATOR_DEBUGGING=0
 )
 
 if (MSVC)

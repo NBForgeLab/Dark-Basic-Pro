@@ -2,6 +2,7 @@ project(DBPPluginEnhancements LANGUAGES C CXX)
 
 set(ENHANCEMENTS_SOURCES
     Core.cpp
+    EnhancementsDescriptor.cpp
     OSMemory.cpp
     FileBlocks.cpp
     FileMapping.cpp

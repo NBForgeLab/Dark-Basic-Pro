@@ -77,6 +77,7 @@ DARKSDK BOOL DB_FreeAnimation				( int AnimIndex );
 //////////////////////////////////////////////////////////////////////////////////
 
 DARKSDK void LoadAnimation					( DWORD pFilename, int iIndex );
+DARKSDK void LoadAnimation					( DWORD_PTR pFilename, int animindex );
 DARKSDK void PlayAnimation					( int iIndex );
 DARKSDK void DeleteAnimation				( int animindex );
 DARKSDK void PlayAnimation					( int animindex );

@@ -2,6 +2,7 @@ project(DBPPluginMatrix LANGUAGES C CXX)
 
 set(MATRIX_SOURCES
     CMatrixC.cpp
+    MatrixDescriptor.cpp
     CMatrixManagerC.cpp
     CPositionC.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Data/CDataC.cpp"

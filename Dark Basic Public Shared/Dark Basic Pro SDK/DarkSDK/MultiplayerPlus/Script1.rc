@@ -55,7 +55,6 @@ END
 
 STRINGTABLE DISCARDABLE 
 BEGIN
-    IDS_STRING1             "MULTIPLAYER START%0%?MultiplayerStart@@YAXXZ%"
     IDS_STRING2             "MULTIPLAYER SET DEBUG STATE%L%?MultiplayerSetDebugState@@YAXH@Z%"
     IDS_STRING3             "MULTIPLAYER DISPLAY DEBUG%S%?MultiplayerDisplayDebug@@YAXPEBD@Z%"
     IDS_STRING4             "MULTIPLAYER CREATE TCP SERVER%S%?MultiplayerCreateTCPServer@@YAXPEAD@Z%"
@@ -81,7 +80,7 @@ BEGIN
     IDS_STRING20            "MULTIPLAYER GET MESSAGE MEMBLOCK%L%?MultiplayerGetMessageMemblock@@YAXH@Z%"
     IDS_STRING21            "MULTIPLAYER GET MESSAGE PLAYER FROM[%L%?MultiplayerGetMessagePlayerFrom@@YAKXZ%"
     IDS_STRING22            "MULTIPLAYER GET PLAYER COUNT[%L%?MultiplayerGetPlayerCount@@YAHXZ%"
-    IDS_STRING23            "MULTIPLAYER GET PLAYER NAME[%SL%?MultiplayerGetPlayerName@@YAKKH@Z%"
+    IDS_STRING23            "MULTIPLAYER GET PLAYER NAME[%SL%?MultiplayerGetPlayerName@@YA_K_KH@Z%"
     IDS_STRING24            "MULTIPLAYER GET PLAYER ID[%LL%?MultiplayerGetPlayerID@@YAKH@Z%"
     IDS_STRING25            "MULTIPLAYER GET ID[%L%?MultiplayerGetID@@YAKXZ%"
     IDS_STRING26            "MULTIPLAYER SEND MESSAGE INTEGER%LL%?MultiplayerSendMessageInteger@@YAXHH@Z%"

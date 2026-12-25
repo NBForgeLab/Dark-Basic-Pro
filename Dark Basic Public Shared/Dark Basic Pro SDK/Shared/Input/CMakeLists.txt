@@ -2,6 +2,7 @@ project(DBPPluginInput LANGUAGES C CXX)
 
 set(INPUT_SOURCES
     CInputC.cpp
+    InputDescriptor.cpp
     Controller.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core/globstruct.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error/CError.cpp"

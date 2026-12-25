@@ -201,12 +201,14 @@ DARKSDK void		SetToObjectOrientation			( int iID, int iObjectID );
 DARKSDK void		BackdropOn						( int iID );
 DARKSDK void		BackdropOff						( int iID );
 DARKSDK void		BackdropColor					( int iID, DWORD dwColor );
+DARKSDK void		BackdropColor					( int iID, DWORD dwColor, DWORD dwForeColor );
 DARKSDK void		BackdropTexture					( int iID, int iImage );
 DARKSDK void		BackdropScroll					( int iID, int iU, int iV );
 
 DARKSDK void		SetCameraDepth					( int iID, int iSourceID );
 DARKSDK void		BackdropOff						( int iID, int iNoDepthClear );
 DARKSDK void		CopyCameraToImage				( int iID, int iImage );
+DARKSDK void		SetCameraSwitchBank				( int iID, int flags );
 DARKSDK void		SetCamerasToStereoscopic		( int iStereoscopicMode, int iCameraL, int iCameraR, int iBack, int iFront );
 
 DARKSDK int 		GetExistEx	 					( int iID );

@@ -2,6 +2,7 @@ project(DBPPluginAnimation LANGUAGES C CXX)
 
 set(ANIMATION_SOURCES
     CAnimation.cpp
+    AnimationDescriptor.cpp
     CTextureRenderer.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core/globstruct.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error/CError.cpp"

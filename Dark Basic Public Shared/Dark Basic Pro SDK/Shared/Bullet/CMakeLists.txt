@@ -2,6 +2,7 @@ project(DBPPluginODE LANGUAGES C CXX)
 
 set(BULLET_SOURCES
     BulletPhysics.CPP
+    ODEDescriptor.cpp
     DynamicCharacterController.cpp
     Ragdoll/BaseItem.cpp
     Ragdoll/BaseItemManager.cpp

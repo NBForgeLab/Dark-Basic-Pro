@@ -221,6 +221,7 @@ DARKSDK int 			KeyState   							( int iKey );				// return true if the key is b
 
 // mike - 230107 - new function to get state, useful for caps lock etc
 DARKSDK int				GetKeyStateEx						( int iKey );
+DARKSDK void			SetKeyStateEx						( int iKey, int iFlag );
 
 DARKSDK int 			ScanCode   							( void );					// return the scan code of the current key press
 
@@ -250,6 +251,9 @@ DARKSDK int  			GetMouseMoveY 						( void );	// get the relative y movement
 DARKSDK int  			GetMouseMoveZ 						( void );	// get the relative z movement
 
 // joystick commands
+DARKSDK int 			JoystickIndex							( void );
+DARKSDK int 			JoystickInformation					( int iInfo );
+DARKSDK void			SetJoystickDeadzone					( int Percentage );
 DARKSDK int 			JoystickUp 							( void );
 DARKSDK int 			JoystickDown 						( void );
 DARKSDK int 			JoystickLeft 						( void );

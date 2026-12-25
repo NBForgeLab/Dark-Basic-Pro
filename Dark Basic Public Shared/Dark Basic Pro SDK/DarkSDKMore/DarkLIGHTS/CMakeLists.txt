@@ -13,6 +13,7 @@ set(LIGHTMAPPER_SOURCES
     Lumel.cpp
     SharedData.cpp
     TreeFaceLightmapper.cpp
+    DarkLIGHTSDescriptor.cpp
     LightMapper.rc
 )
 

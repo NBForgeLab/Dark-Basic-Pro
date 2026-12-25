@@ -56,6 +56,7 @@ DARKSDK sSoundData* GetSound( int iID );
 DARKSDK void LoadSound			   ( LPSTR szFilename, int iID );			// load sound file
 DARKSDK void LoadSound			   ( LPSTR szFilename, int iID, int iFlag );
 DARKSDK void LoadSound			   ( LPSTR szFilename, int iID, int iFlag, int iSilentFail );
+DARKSDK void LoadSound			   ( LPSTR szFilename, int iID, int iFlag, int iSilentFail, int iGlobalSound );
 DARKSDK void CloneSound			   ( int iDestination, int iSource );		// clone sound id
 DARKSDK void DeleteSound		   ( int iID );								// delete sound
 
@@ -85,6 +86,7 @@ DARKSDK void SaveSound             ( LPSTR szFilename, int iID );			// save soun
 // 3D sound commands
 DARKSDK void Load3DSound           ( LPSTR szFilename, int iID );			// load a sound in 3D space
 DARKSDK void Load3DSound           ( LPSTR szFilename, int iID, int iSilentFail );
+DARKSDK void Load3DSound           ( LPSTR szFilename, int iID, int iSilentFail, int iGlobalSound );
 DARKSDK void PositionSound         ( int iID, float fX, float fY, float fZ );	// position sound
 DARKSDK void PositionListener	   ( float fX, float fY, float fZ );	// position sound listener
 DARKSDK void RotateListener		   ( float fX, float fY, float fZ );		// rotate the listening point

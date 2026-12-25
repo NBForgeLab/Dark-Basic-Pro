@@ -2,6 +2,7 @@ project(DBPPluginSystem LANGUAGES C CXX)
 
 set(SYSTEM_SOURCES
     CSystemC.cpp
+    SystemDescriptor.cpp
     dxdiaginfo.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core/globstruct.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error/CError.cpp"

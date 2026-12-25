@@ -6,6 +6,7 @@ project(DBPPluginMultiplayerPlus LANGUAGES C CXX)
 
 set(MPPLUS_SOURCES
     Multiplayer.cpp
+    MultiplayerPlusDescriptor.cpp
     MultiplayerGuids.cpp
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error/CError.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/DarkSDK/MultiplayerPlus/Script1.rc"

@@ -3,6 +3,7 @@ project(DBPPluginSound LANGUAGES C CXX)
 set(SOUND_SOURCES
     ADPCMtoWAV.cpp
     CSoundC.cpp
+    SoundDescriptor.cpp
     CSoundManagerC.cpp
     OggVorbis.cpp
     OggVorbisEncoderAudio.cpp
