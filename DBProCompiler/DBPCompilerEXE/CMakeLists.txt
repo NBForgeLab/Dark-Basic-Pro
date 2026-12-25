@@ -7,6 +7,9 @@ set(SOURCES
     getdxver.cpp
     ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/CoreRuntimeApi.cpp
     ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/EXEBlock.cpp
+    ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/PluginManager.cpp
+    ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/PluginThunk.cpp
+    ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/PluginHost.cpp
     ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/VFSHooks.cpp
     ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/PackageMount.cpp
     ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/MemoryPE.cpp

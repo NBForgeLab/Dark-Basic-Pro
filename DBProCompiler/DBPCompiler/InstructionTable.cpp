@@ -11,12 +11,14 @@
 #include "Error.h"
 #include "StringUtils.h"
 #include "InstructionTable.h"
+#include "PluginManager.h"
 #include "VarTable.h"
 #include "direct.h"
 #include "DBPCompiler.h"
 #include "io.h"
 #include "TextConvert.h"
 #include <string>
+#include <vector>
 #include <filesystem>
 
 // External Class Pointers
@@ -521,33 +523,37 @@ bool CInstructionTable::AddCommandCore2(std::string_view name, std::string_view 
 	// Has a Friend - Insert Into Database
 	if(pLastFriendEntry)
 	{
-		// If command is identical to friend, cannot add it
-		if(pEntry->GetHardcoreInternalValue()==0)
+		// Check ALL consecutive friend entries of this name (not just the last
+		// one), otherwise legacy .rc loading re-inserts earlier overloads with
+		// mangled names when multiple signatures exist.
+		if(pEntry->GetHardcoreInternalValue()==0
+			&& pEntry->GetDLL() && pEntry->GetDLL()->Length()>0
+			&& pEntry->GetDecoratedName() && pEntry->GetDecoratedName()->Length()>0)
 		{
-			if(pEntry->GetReturnParam()==pLastFriendEntry->GetReturnParam())
+			CInstructionTableEntry* pFriend = FindReservedFunction(name);
+			while(pFriend)
 			{
-				if(pEntry->GetDLL() && pLastFriendEntry->GetDLL() && pEntry->GetDLL()->Length()>0 && pLastFriendEntry->GetDLL()->Length()>0)
+				if(pFriend->GetHardcoreInternalValue()==0
+					&& pFriend->GetReturnParam()==pEntry->GetReturnParam()
+					&& pFriend->GetDLL() && pFriend->GetDLL()->Length()>0
+					&& pFriend->GetDecoratedName() && pFriend->GetDecoratedName()->Length()>0
+					&& pFriend->GetName() && pEntry->GetName() && dbp::iequals(pFriend->GetNameView(), name)
+					&& pFriend->GetParamTypes() && pEntry->GetParamTypes() && dbp::iequals(pFriend->GetParamTypesView(), paramTypesString))
 				{
-					if(pEntry->GetDecoratedName() && pLastFriendEntry->GetDecoratedName() && pEntry->GetDecoratedName()->Length()>0 && pLastFriendEntry->GetDecoratedName()->Length()>0)
+					// if return string valid, fill with conflicting DLL/name
+					if ( plpretStr )
 					{
-						if(pLastFriendEntry->GetName() && pEntry->GetName() && dbp::iequals(pLastFriendEntry->GetName()->GetStr(), pEntry->GetName()->GetStr()))
-						{
-							if(pLastFriendEntry->GetParamTypes() && pEntry->GetParamTypes() && dbp::iequals(pLastFriendEntry->GetParamTypes()->GetStr(), pEntry->GetParamTypes()->GetStr()))
-							{
-								// if return string valid, fill with conflicting DLL/name
-								if ( plpretStr )
-								{
-									// create and return in ptr
-									*plpretStr = new char[512];
-									snprintf ( *plpretStr, 512, "%s", pLastFriendEntry->GetDLL()->GetStr() );
-								}
-								// identical command, cannot have two the same
-								pEntryOwner.reset();
-								return false;
-							}
-						}
+						// create and return in ptr
+						*plpretStr = new char[512];
+						snprintf ( *plpretStr, 512, "%s", pFriend->GetDLL()->GetStr() );
 					}
+					// identical command, cannot have two the same
+					pEntryOwner.reset();
+					return false;
 				}
+				if(pFriend == pLastFriendEntry)
+					break;
+				pFriend = pFriend->GetNext();
 			}
 		}
 
@@ -1433,6 +1439,14 @@ bool CInstructionTable::LoadCommandsFromDLL(LPCSTR pCategory, LPCSTR pFilename)
 	}
 #endif
 
+	// Opt-in v1 overlay (default OFF): a migrated DLL first contributes
+	// canonical DBP1 tokens for its thunk-compatible commands, then the
+	// legacy table below still runs and fills every remaining spelling
+	// (incompatible commands keep working; duplicate registrations are
+	// tolerated first-wins). Any probe miss falls through identically.
+	if (m_tryV1First)
+		TryLoadCommandsFromDescriptor(pCategory, pFilename);
+
 	// Plugins may declare their command list through the PE string table.
 	// The first entry is a legacy product-code header and is skipped; every
 	// following NUL-separated string is one command signature.
@@ -1557,8 +1571,98 @@ bool CInstructionTable::LoadCommandsFromDLL(LPCSTR pCategory, LPCSTR pFilename)
 	return true;
 }
 
-bool CInstructionTable::TurnStringIntoCommand(LPCSTR pCategory, LPCSTR pDLLName, LPCSTR pRawCommandString)
+bool CInstructionTable::TryLoadCommandsFromDescriptor(const char* pCategory, const char* pFilename)
 {
+	if (pCategory == nullptr || pFilename == nullptr)
+		return false;
+	// Execute-load (not DATAFILE): GetProcAddress must work, and the
+	// descriptor call itself is side-effect-free validation + getters.
+	HMODULE hMod = LoadLibraryA(pFilename);
+	if (hMod == nullptr)
+		return false;
+	using GetDescriptorFn = const DbpPluginDescriptor* (*)();
+	auto getDescriptor = reinterpret_cast<GetDescriptorFn>(
+		GetProcAddress(hMod, DBP_PLUGIN_EXPORT_DESCRIPTOR));
+	const DbpPluginDescriptor* desc = (getDescriptor != nullptr) ? getDescriptor() : nullptr;
+	bool ok = false;
+	if (desc != nullptr)
+	{
+		// Selective strangler: only thunk-compatible commands take
+		// canonical tokens here. Array (H), by-ref out, and >4-param
+		// commands have no thunk lowering, so tokenizing them would turn
+		// working programs into boot errors — the legacy table below
+		// keeps serving those spellings instead.
+		std::vector<DbpCommandDesc> subset;
+		for (uint32_t i = 0; i < desc->commandCount; ++i)
+		{
+			if (dbp::plugin::IsThunkCompatible(desc->commands[i]))
+				subset.push_back(desc->commands[i]);
+		}
+		DbpPluginDescriptor filtered = *desc;
+		filtered.commands = subset.data();
+		filtered.commandCount = static_cast<uint32_t>(subset.size());
+		ok = LoadCommandsFromDescriptor(pCategory, pFilename, &filtered);
+	}
+	FreeLibrary(hMod);
+	return ok;
+}
+
+bool CInstructionTable::LoadCommandsFromDescriptor(const char* pCategory, const char* pDLLName, const DbpPluginDescriptor* pDescriptor)
+{
+	if (pCategory == nullptr || pDLLName == nullptr || pDescriptor == nullptr)
+		return false;
+
+	if (const char* reason = Dbp_ValidateDescriptor(pDescriptor); reason != nullptr)
+	{
+		char err[512];
+		snprintf(err, sizeof(err), "v1 plugin descriptor in '%s' rejected (%s)", pDLLName, reason);
+		g_pErrorReport->AddErrorString(err);
+		return false;
+	}
+
+	for (uint32_t i = 0; i < pDescriptor->commandCount; ++i)
+	{
+		const DbpCommandDesc& cmd = pDescriptor->commands[i];
+
+		// Legacy "0" means "no params"; null signal means the same.
+		std::string params = (cmd.paramSig != nullptr) ? cmd.paramSig : "";
+		if (params == "0")
+			params.clear();
+
+		const DWORD dwBaseReturn = dbp::plugin::DbpTypeToLegacyReturnParam(cmd.returnType);
+		const bool passArrayAsInput =
+			(cmd.returnType == kDbpArrayHandle) || (params.find('H') != std::string::npos);
+		// By-ref out ('*') commands encode the return as (base + 10), except
+		// array-handle ('H') which stays 7, matching TurnStringIntoCommand.
+		const DWORD dwReturnParam = ((cmd.flags & kDbpFlagByRefOut) != 0)
+			? (passArrayAsInput ? 7u : dwBaseReturn + 10u)
+			: dwBaseReturn;
+		const DWORD dwParamCount = static_cast<DWORD>(params.size());
+		const std::string callToken = dbp::plugin::FormatCallToken(
+			pDescriptor->pluginName, cmd.keyword, params, cmd.returnType);
+		const DWORD dwStarPos =
+			((cmd.flags & kDbpFlagByRefOut) != 0) ? cmd.starIndex : 0u;
+		const char* help = (cmd.helpText != nullptr) ? cmd.helpText : "";
+		CStr* pParamDesc = (help[0] != '\0') ? new CStr(help) : nullptr;
+
+		// Duplicate overloads are skipped with the same tolerant policy as
+		// TurnStringIntoCommand (first registration wins, load continues).
+		LPSTR lpConflictingDLLName = nullptr;
+		AddCommandCore2(cmd.keyword, pDLLName, callToken, params,
+			dwReturnParam, dwParamCount, 0, 0, dwStarPos, passArrayAsInput,
+			pParamDesc, &lpConflictingDLLName);
+		SafeDelete(lpConflictingDLLName);
+
+		if (g_pDBPCompiler && g_pDBPCompiler->GetGenerateHelpTxtMode())
+		{
+			AddCommandToHelpTxt(pCategory, cmd.keyword, params.c_str(), dwReturnParam, dwParamCount, help);
+		}
+	}
+
+	return true;
+}
+
+bool CInstructionTable::TurnStringIntoCommand(LPCSTR pCategory, LPCSTR pDLLName, LPCSTR pRawCommandString){
 	if (!pRawCommandString || pRawCommandString[0] == '\0')
 		return false;
 

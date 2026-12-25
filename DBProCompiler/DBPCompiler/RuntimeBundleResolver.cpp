@@ -12,38 +12,58 @@ bool HasExport(const PeImageInfo& image, const char* name) {
     return image.exports.count(name) != 0;
 }
 
+// v1 plain names are canonical; the x64-mangled spelling counts as a
+// transition fallback so pre-migration runtimes keep resolving.
+bool HasCoreExport(const PeImageInfo& image,
+                   const char* mangledName,
+                   const char* plainName) {
+    return HasExport(image, plainName) || HasExport(image, mangledName);
+}
+
 RuntimeCapabilities DeriveCapabilities(const PeImageInfo& image) {
     RuntimeCapabilities capabilities;
 
-    // The SDK runtime is native x64: every core export exists in exactly one
-    // canonical x64-mangled form, so capability derivation checks those names
-    // directly - no legacy spellings, no fallback chains.
-    const bool hasPassCommandLine = HasExport(image, "?PassCmdLineHandlerPtr@@YAXPEAX@Z");
-    const bool hasPassError = HasExport(image, "?PassErrorHandlerPtr@@YAXPEAX@Z");
-    const bool hasPassEscape = HasExport(image, "?PassEscapePtr@@YAXPEAX@Z");
-    const bool hasPassBreakout = HasExport(image, "?PassBreakOutPtr@@YAXPEAX@Z");
-    const bool hasPassData = HasExport(image, "?PassDataStatementPtr@@YAXPEAD0@Z");
-    const bool hasPassStructurePatterns = HasExport(image, "?PassStructurePatterns@@YAXPEAXK@Z");
+    // Capability derivation accepts the v1 plain names canonically; the
+    // x64-mangled spellings count as a transition fallback so pre-migration
+    // runtimes keep resolving until their fallback is deleted.
+    const bool hasPassCommandLine = HasCoreExport(
+        image, "?PassCmdLineHandlerPtr@@YAXPEAX@Z", "DbpCore_PassCmdLineHandlerPtr");
+    const bool hasPassError = HasCoreExport(
+        image, "?PassErrorHandlerPtr@@YAXPEAX@Z", "DbpCore_PassErrorHandlerPtr");
+    const bool hasPassEscape = HasCoreExport(
+        image, "?PassEscapePtr@@YAXPEAX@Z", "DbpCore_PassEscapePtr");
+    const bool hasPassBreakout = HasCoreExport(
+        image, "?PassBreakOutPtr@@YAXPEAX@Z", "DbpCore_PassBreakOutPtr");
+    const bool hasPassData = HasCoreExport(
+        image, "?PassDataStatementPtr@@YAXPEAD0@Z", "DbpCore_PassDataStatementPtr");
+    const bool hasPassStructurePatterns = HasCoreExport(
+        image, "?PassStructurePatterns@@YAXPEAXK@Z", "DbpCore_PassStructurePatterns");
 
-    const bool hasInitDisplay = HasExport(image, "?InitDisplay@@YAKKKKKPEAUHINSTANCE__@@PEAD@Z");
-    const bool hasDeleteVarItem = HasExport(image, "?DeleteSingleVariableAllocation@@YAXPEA_K@Z");
+    const bool hasInitDisplay = HasCoreExport(
+        image, "?InitDisplay@@YAKKKKKPEAUHINSTANCE__@@PEAD@Z", "DbpCore_InitDisplay");
+    const bool hasDeleteVarItem = HasCoreExport(
+        image, "?DeleteSingleVariableAllocation@@YAXPEA_K@Z",
+        "DbpCore_DeleteSingleVariableAllocation");
 
-    const std::array<const char*, 10> basicLifecycleExports{
-        "?PassDLLs@@YAXXZ",
-        "?ConstructDLLs@@YAXXZ",
-        "?CloseDisplay@@YAKXZ",
-        "?DeleteVariableSpace@@YAXXZ",
-        "?DeleteDataSpace@@YAXXZ",
-        "?UnDimDD@@YA_K_K@Z",
-        "?Sync@@YAXXZ",
-        "?GetGlobPtr@@YAPEAUGlobStruct@@XZ",
-        "?CreateVariableSpace@@YA_KK@Z",
-        "?CreateDataSpace@@YA_KK@Z"};
+    const std::array<std::pair<const char*, const char*>, 10> basicLifecycleExports{{
+        {"?PassDLLs@@YAXXZ", "DbpCore_PassDLLs"},
+        {"?ConstructDLLs@@YAXXZ", "DbpCore_ConstructDLLs"},
+        {"?CloseDisplay@@YAKXZ", "DbpCore_CloseDisplay"},
+        {"?DeleteVariableSpace@@YAXXZ", "DbpCore_DeleteVariableSpace"},
+        {"?DeleteDataSpace@@YAXXZ", "DbpCore_DeleteDataSpace"},
+        {"?UnDimDD@@YA_K_K@Z", "DbpCore_UnDimDD"},
+        {"?Sync@@YAXXZ", "DbpCore_Sync"},
+        {"?GetGlobPtr@@YAPEAUGlobStruct@@XZ", "DbpCore_GetGlobPtr"},
+        {"?CreateVariableSpace@@YA_KK@Z", "DbpCore_CreateVariableSpace"},
+        {"?CreateDataSpace@@YA_KK@Z", "DbpCore_CreateDataSpace"},
+    }};
 
     const bool hasBasicLifecycle =
         std::all_of(
             basicLifecycleExports.begin(), basicLifecycleExports.end(),
-            [&image](const char* name) { return HasExport(image, name); });
+            [&image](const std::pair<const char*, const char*>& names) {
+                return HasCoreExport(image, names.first, names.second);
+            });
 
     const bool hasLifecycle = hasBasicLifecycle && hasInitDisplay && hasDeleteVarItem;
 

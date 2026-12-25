@@ -10,6 +10,15 @@
 // Safe Macros
 #include "macros.h"
 
+// v1 C-ABI plugin surface (staged integration; dormant until the compiler
+// emits canonical tokens — see design doc 2026-09-06-dbp-plugin-abi-design).
+#include "PluginManager.h"
+#include "PluginThunk.h"
+#include "PluginHost.h"
+
+#include <unordered_map>
+#include <vector>
+
 // GDI CoreDLL Typedefs
 typedef void				( *GDI_RetVoidParamLPVOID )				( LPVOID );
 typedef void				( *GDI_RetVoidParamLPVOIDDWORD )		( LPVOID, DWORD );
@@ -189,4 +198,20 @@ class CEXEBlock
 		// New U71 - stores structure patterns
 		DWORD			m_dwUsertypeStringPatternQuantity;
 		LPSTR			m_pUsertypeStringPatternArray;
+
+		// v1 C-ABI plugin state: descriptor registration fills m_pluginManager,
+		// BuildV1HostServices arms m_hostServices, ResolveExeCommandAddress
+		// bridges canonical tokens to pooled W^X thunks in m_thunkPool.
+		dbp::plugin::PluginManager	m_pluginManager;
+		dbp::plugin::PluginHostCore	m_hostCore;
+		DbpHostServices	m_hostServices{};
+		DbpCallContext	m_thunkContext{};
+		bool			m_hostServicesReady = false;
+		dbp::plugin::ThunkArena	m_thunkPool;
+		std::unordered_map<const DbpCommandDesc*, uintptr_t>	m_thunkCache;
+
+		bool			RegisterV1Descriptor(LPCSTR pDLLName, HMODULE hMod, LPSTR* pReturnError);
+		void			BuildV1HostServices(void);
+		uintptr_t		ResolveExeCommandAddress(LPCSTR pStr, HMODULE hMod, DWORD dll, LPSTR* pReturnError);
+		uintptr_t		EmitCommandThunk(const DbpCommandDesc& cmd, std::string& detail);
 };

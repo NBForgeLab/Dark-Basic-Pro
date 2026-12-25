@@ -5,6 +5,7 @@
 // Includes
 #include <memory>
 #include <filesystem>
+#include "DbpPluginAbi.h"
 #include "ParserHeader.h"
 #include "InstructionTableEntry.h"
 #include "Task.h"
@@ -338,6 +339,20 @@ class CInstructionTable
 		std::unique_ptr<char[]>	ReadRawStringTable ( const char* pFilenameEXE, DWORD* pdwDataSize  );
 		bool		LoadCommandsFromDLL(const char* pCategory, const char* pFilename);
 		bool		TurnStringIntoCommand(const char* pCategory, const char* pDLLName, const char* pRawCommandString);
+		// v1 plugin path: registers every command from a validated C-ABI
+		// descriptor. The stored call token is canonical
+		// ("DBP1:<plugin>:<keyword>:<paramSig>:<retLetter>") — never a
+		// mangled export name. Duplicate overloads are skipped first-wins.
+		bool		LoadCommandsFromDescriptor(const char* pCategory, const char* pDLLName, const DbpPluginDescriptor* pDescriptor);
+		// Strangler-fig gate for the compile side (default OFF): when
+		// enabled, LoadCommandsFromDLL probes the DLL for a v1 descriptor
+		// first and registers canonical tokens for the thunk-compatible
+		// subset; the legacy table still serves every other spelling.
+		// Default OFF keeps every golden byte-identical until the flip is
+		// deliberately approved.
+		void		SetTryV1DescriptorsFirst(bool enable) { m_tryV1First = enable; }
+		bool		IsTryV1DescriptorsFirst() const { return m_tryV1First; }
+		bool		TryLoadCommandsFromDescriptor(const char* pCategory, const char* pFilename);
 		void		AddCommandToHelpTxt(const char* pCategory, const char* pDLLName, const char* pParamStr, DWORD dwReturnParam, DWORD dwParamCount, const char* pParamDesc);
 		bool		CheckTroubleCommandSyntax(std::string& sTXTThisSyntax, const char* pCommandName);
 	
@@ -373,6 +388,10 @@ class CInstructionTable
 
 		lock_type					m_Lock;
 #endif
+
+		// Strangler-fig gate: probe v1 descriptors before the legacy
+		// string table. Default OFF (see SetTryV1DescriptorsFirst).
+		bool						m_tryV1First = false;
 
 		// Internal Instruction Value Database
 		DWORD						m_InternalInstructions[IT_INTERNAL_MAXCOUNT];

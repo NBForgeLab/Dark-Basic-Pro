@@ -49,6 +49,9 @@ set(LIB_SOURCES
     PackageMount.cpp
     ParserResultData.cpp
     PeExportInspector.cpp
+    PluginManager.cpp
+    PluginThunk.cpp
+    PluginHost.cpp
     ParseFunction.cpp
     ParseInit.cpp
     ParseInstruction.cpp
@@ -82,6 +85,7 @@ target_link_libraries(dbp_compiler_lib PUBLIC
 )
 target_include_directories(dbp_compiler_lib PUBLIC
     .
+    "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core"
     ${CMAKE_SOURCE_DIR}/SDK/DB3
     ${CMAKE_SOURCE_DIR}/SDK/BaseClasses
     ${CMAKE_SOURCE_DIR}/SDK/EAX2/Include

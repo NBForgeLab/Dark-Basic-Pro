@@ -30,7 +30,9 @@ target_compile_definitions(dbp_plugin_core PRIVATE
 # GlobStruct layout) matches what the 64-bit compiler and its generated
 # executables expect. DARKSDK_COMPILE must stay undefined so DARKSDK
 # expands to __declspec(dllexport) and the runtime surface is exported.
-add_library(DBProCore SHARED ${CORE_SOURCES})
+# CoreV1Exports.cpp joins the SHARED target only: the undecorated v1
+# aliases must exist in the shipped DLL, never in the static library.
+add_library(DBProCore SHARED ${CORE_SOURCES} CoreV1Exports.cpp)
 dbp_apply_legacy_cpp_options(DBProCore)
 
 set_target_properties(DBProCore PROPERTIES

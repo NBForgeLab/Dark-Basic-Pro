@@ -43,6 +43,23 @@ bool WriteTargetAddress(uintptr_t* slot, const void* hostPointer, LPSTR* pReturn
     *slot = *address;
     return true;
 }
+
+// v1 error sink: records the code in the owning block and mirrors the
+// message to the debugger (same channel as the legacy debug strings).
+void ExeV1ReportError(int32_t code, const char* message, void* context)
+{
+    auto* self = static_cast<CEXEBlock*>(context);
+    if (self != nullptr)
+    {
+        self->m_dwRuntimeErrorDWORD = static_cast<DWORD_PTR>(static_cast<DWORD>(code));
+    }
+    if (message != nullptr && message[0] != '\0')
+    {
+        char buf[512];
+        snprintf(buf, sizeof(buf), "[v1] runtime error %d: %s\n", static_cast<int>(code), message);
+        OutputDebugStringA(buf);
+    }
+}
 } // namespace
 
 // Internal Function Pointers For Core Management
@@ -86,6 +103,7 @@ IMAGE_RetVoidParamVoidPFN			g_Image_Destructor;					// destructor
 // Global DLL Storage
 HINSTANCE							hDLLMod[256];
 bool								bDLLTPC[256];
+bool								bDLLTPCConstructed[256];
 
 // Global Variables
 bool								g_bSuccessfulDLLLinks			= false;
@@ -286,6 +304,16 @@ void CEXEBlock::Clear(void)
 	// Release Structure Pattern Array
 	SafeDeleteArray(m_pUsertypeStringPatternArray);
 
+	// Release v1 plugin state (descriptors stay DLL-owned; pooled thunk
+	// memory is freed alongside the machine-code block above).
+	m_pluginManager.Clear();
+	m_hostCore = dbp::plugin::PluginHostCore{};
+	m_hostServices = DbpHostServices{};
+	m_thunkContext = DbpCallContext{};
+	m_hostServicesReady = false;
+	m_thunkCache.clear();
+	m_thunkPool.Clear();
+
 	// Reset all values so no consumer can walk a stale count over a null array
 	m_bEXEBlockPresent=false;
 	m_dwNumberOfDLLs=0;
@@ -299,6 +327,141 @@ void CEXEBlock::Clear(void)
 	m_dwUsertypeStringPatternQuantity=0;
 	m_dwVariableSpaceSize=0;
 	m_dwDataSpaceSize=0;
+}
+
+bool CEXEBlock::RegisterV1Descriptor(LPCSTR pDLLName, HMODULE hMod, LPSTR* pReturnError)
+{
+	if (pDLLName == nullptr || hMod == nullptr)
+		return true;
+	using GetDescriptorFn = const DbpPluginDescriptor* (*)();
+	auto getDescriptor = reinterpret_cast<GetDescriptorFn>(
+		Hook_GetProcAddress(hMod, DBP_PLUGIN_EXPORT_DESCRIPTOR));
+	if (getDescriptor == nullptr)
+		return true; // legacy DLL: nothing to register
+	dbp::plugin::PluginLifecycleExports lifecycle{};
+	lifecycle.initialize = reinterpret_cast<dbp::plugin::DbpInitializeExportFn>(
+		Hook_GetProcAddress(hMod, DBP_PLUGIN_EXPORT_INITIALIZE));
+	lifecycle.shutdown = reinterpret_cast<dbp::plugin::DbpShutdownExportFn>(
+		Hook_GetProcAddress(hMod, DBP_PLUGIN_EXPORT_SHUTDOWN));
+	const DbpPluginDescriptor* descriptor = getDescriptor();
+	const auto registered = m_pluginManager.RegisterDescriptor(
+		pDLLName, descriptor, dbp::plugin::DuplicateKeywordPolicy::Ignore, lifecycle);
+	if (!registered)
+	{
+		if (pReturnError != nullptr && *pReturnError == nullptr) *pReturnError = new char[1024];
+		if (pReturnError != nullptr && *pReturnError != nullptr)
+			sprintf_s(*pReturnError, 1024, "v1 plugin '%s' rejected: %s",
+				pDLLName, registered.error().detail.c_str());
+		return false;
+	}
+	return true;
+}
+
+void CEXEBlock::BuildV1HostServices()
+{
+	using namespace dbp::plugin;
+	m_hostServicesReady = false;
+	if (g_pGlob == nullptr || g_pGlob->CreateDeleteString == nullptr)
+	{
+		OutputDebugStringA("[EXEBlock] v1 host services unavailable (no core string allocator).\n");
+		return;
+	}
+	static_assert(sizeof(LegacyCreateStringFn) == sizeof(g_pGlob->CreateDeleteString),
+		"core string allocator signature mismatch");
+	static_assert(sizeof(uint64_t) == sizeof(DWORD_PTR) && sizeof(uint32_t) == sizeof(DWORD),
+		"legacy width assumption broken");
+	m_hostCore.createDelete = reinterpret_cast<LegacyCreateStringFn>(g_pGlob->CreateDeleteString);
+	m_hostCore.report = &ExeV1ReportError;
+	m_hostCore.reportContext = this;
+	const HostServicesResult built = MakeHostServices(&m_hostCore);
+	if (!built.ok)
+	{
+		OutputDebugStringA("[EXEBlock] v1 host services rejected.\n");
+		return;
+	}
+	m_hostServices = built.services;
+	m_thunkContext.host = &m_hostServices;
+	m_thunkContext.oldDestStr = 0;
+	m_hostServicesReady = true;
+}
+
+uintptr_t CEXEBlock::ResolveExeCommandAddress(LPCSTR pStr, HMODULE hMod, DWORD dll, LPSTR* pReturnError)
+{
+	using namespace dbp::plugin;
+	const std::string stored = (pStr != nullptr) ? pStr : "";
+	const AddressResult resolved = ResolveCommandAddress(
+		m_pluginManager,
+		stored,
+		[&](const std::string& name) -> uintptr_t {
+			return static_cast<uintptr_t>(
+				reinterpret_cast<uintptr_t>(Hook_GetProcAddress(hMod, name.c_str())));
+		},
+		[&](const DbpCommandDesc& cmd, std::string& detail) -> uintptr_t {
+			return EmitCommandThunk(cmd, detail);
+		});
+	if (resolved.kind != AddressKind::Error)
+		return resolved.address;
+	if (pReturnError != nullptr && *pReturnError == nullptr) *pReturnError = new char[1024];
+	if (pReturnError == nullptr || *pReturnError == nullptr)
+		return 0;
+	const bool isV1Token = stored.rfind(std::string(kDbpCallTokenScheme) + ":", 0) == 0;
+	if (!isV1Token)
+	{
+		// Legacy miss: historical message preserved verbatim (including the
+		// dll-1 filename quirk) so existing diagnostics do not shift.
+		int dlli = dll - 1; if (dlli<0) dlli=0;
+		sprintf_s(*pReturnError, 1024, "Could not find function '%s' in %lu:%s",
+			pStr, static_cast<unsigned long>(dll), (LPSTR)m_pDLLFilenameArray[dlli]);
+	}
+	else
+	{
+		sprintf_s(*pReturnError, 1024, "v1 command '%s' unresolved: %s",
+			pStr, resolved.detail.c_str());
+	}
+	return 0;
+}
+
+uintptr_t CEXEBlock::EmitCommandThunk(const DbpCommandDesc& cmd, std::string& detail)
+{
+	using namespace dbp::plugin;
+	if (!m_hostServicesReady)
+	{
+		detail = "v1 host services are not initialized";
+		return 0;
+	}
+	if (const auto cached = m_thunkCache.find(&cmd); cached != m_thunkCache.end())
+	{
+		return cached->second;
+	}
+	const ThunkSignatureResult built =
+		BuildThunkSignature(cmd.paramSig, cmd.returnType, cmd.flags);
+	if (!built.ok)
+	{
+		detail = built.detail;
+		return 0;
+	}
+	const DbpThunkCall call{&m_thunkContext, cmd.invoke};
+	if (call.invoke == nullptr)
+	{
+		detail = "v1 command has no invoke pointer";
+		return 0;
+	}
+	const ThunkResult emitted = EmitCallThunk(built.signature, call);
+	if (!emitted.ok())
+	{
+		detail = emitted.detail;
+		return 0;
+	}
+	std::string error;
+	void* code = m_thunkPool.Emit(emitted.code, error);
+	if (code == nullptr)
+	{
+		detail = error;
+		return 0;
+	}
+	const uintptr_t address = reinterpret_cast<uintptr_t>(code);
+	m_thunkCache.emplace(&cmd, address);
+	return address;
 }
 
 DWORD* CEXEBlock::CreateArray(DWORD dwCount,DWORD dwType)
@@ -1014,6 +1177,7 @@ bool CEXEBlock::InitDebug(HINSTANCE hInstance, LPVOID pDHookS, LPVOID pDHookJ, L
 	{
 		if(bMiniInit==false) ZeroMemory(hDLLMod, sizeof(HINSTANCE)*256);
 		if(bMiniInit==false) ZeroMemory(bDLLTPC, sizeof(bool)*256);
+		if(bMiniInit==false) ZeroMemory(bDLLTPCConstructed, sizeof(bool)*256);
 		for(DWORD dll=0; dll<m_dwNumberOfDLLs; dll++)
 		{
 			const DWORD dllindex=m_pDLLIndexArray[dll];
@@ -1098,6 +1262,12 @@ bool CEXEBlock::InitDebug(HINSTANCE hInstance, LPVOID pDHookS, LPVOID pDHookJ, L
 							char dbgBuf[512];
 							sprintf_s(dbgBuf, "[EXEBlock] Loaded DLL index %lu '%s' at %p\n", static_cast<unsigned long>(dllindex), pDLLName, (void*)hDLLMod[dllindex]);
 							OutputDebugStringA(dbgBuf);
+							if (!RegisterV1Descriptor(pDLLName, hDLLMod[dllindex], pReturnError))
+							{
+								bResult=false;
+								std::filesystem::current_path(m_UnpackFolderName, ec);
+								break;
+							}
 						}
 						else
 						{
@@ -1176,12 +1346,17 @@ bool CEXEBlock::InitDebug(HINSTANCE hInstance, LPVOID pDHookS, LPVOID pDHookJ, L
 							break;
 						}
 						
-						// CORE SEcurity Functions
-						g_CORE_GetSecurityCode	= ( GDI_RetIntParamVoidPFN )			Hook_GetProcAddress( hCoreDLL, "?GetSecurityCode@@YAHXZ" );
-						g_CORE_WipeSecurityCode	= ( GDI_RetVoidParamVoidPFN )			Hook_GetProcAddress( hCoreDLL, "?WipeSecurityCode@@YAXXZ" );
+						// CORE SEcurity Functions (v1 plain names first, mangled fallback)
+						g_CORE_GetSecurityCode	= ( GDI_RetIntParamVoidPFN )			Hook_GetProcAddress( hCoreDLL, "DbpCore_GetSecurityCode" );
+						if (!g_CORE_GetSecurityCode)
+							g_CORE_GetSecurityCode = ( GDI_RetIntParamVoidPFN )		Hook_GetProcAddress( hCoreDLL, "?GetSecurityCode@@YAHXZ" );
+						g_CORE_WipeSecurityCode	= ( GDI_RetVoidParamVoidPFN )			Hook_GetProcAddress( hCoreDLL, "DbpCore_WipeSecurityCode" );
+						if (!g_CORE_WipeSecurityCode)
+							g_CORE_WipeSecurityCode = ( GDI_RetVoidParamVoidPFN )		Hook_GetProcAddress( hCoreDLL, "?WipeSecurityCode@@YAXXZ" );
 
 						// Get GlobStruct Ptr for rest of DLL loading
 						if(g_CORE_GetGlobPtr) g_pGlob = (GlobStruct*)g_CORE_GetGlobPtr();
+						BuildV1HostServices();
 						bIsOfficialDLL=true;
 					}
 
@@ -1382,7 +1557,8 @@ bool CEXEBlock::InitDebug(HINSTANCE hInstance, LPVOID pDHookS, LPVOID pDHookJ, L
 						g_DLL_Constructor	= ( DLL_Constructor )	Hook_GetProcAddress( hDLLMod[dllindex], "Constructor" );
 
 					// Call TPC constructor functions (if any)
-					if(g_DLL_Constructor)	g_DLL_Constructor();						
+					if(g_DLL_Constructor)	g_DLL_Constructor();
+					bDLLTPCConstructed[dllindex] = true;
 
 					// 2ND : TPC Sends special security code
 					DLL_OptionalSecurityCode g_DLL_OptionalSecurityCode;
@@ -1473,11 +1649,26 @@ bool CEXEBlock::InitDebug(HINSTANCE hInstance, LPVOID pDHookS, LPVOID pDHookJ, L
 			}
 		}
 
+		// v1 plugin lifecycle (spec §5.4): Dbp_InitializePlugin runs for all
+		// registered v1 plugins before InitDisplay.
+		if (m_hostServicesReady)
+		{
+			const auto initResult = m_pluginManager.InitializeAll(&m_hostServices);
+			if (!initResult)
+			{
+				if(*pReturnError==nullptr) *pReturnError = new char[1024];
+				sprintf_s(*pReturnError, 1024, "v1 plugin '%s' init failed: %s",
+					initResult.error().dllName.c_str(),
+					initResult.error().detail.c_str());
+				bResult=false;
+			}
+		}
+
 		// leeadd - 080306 - u60 - add DX version to globstruct
 		g_pGlob->lpDirectXVersionString = (LPSTR)g_strDirectXVersion;
 
 		// If full display initialisation required
-		if(bDoFullDisplayInitialisation==true)
+		if(bResult==true && bDoFullDisplayInitialisation==true)
 		{
 			// leeadd - 070306 - u60 - istore igLoader HWND in glob struct so SETDISPLAYMODE in initdisplay can send the EMBED command
 			if ( g_igLoader_HWND )
@@ -1545,6 +1736,20 @@ bool CEXEBlock::InitDebug(HINSTANCE hInstance, LPVOID pDHookS, LPVOID pDHookJ, L
 			if(bMiniInit==true)
 			{
 				g_CORE_ConstructDLLs();
+			}
+
+			// v1 plugin lifecycle (spec §5.4): descriptor onLoad runs after InitDisplay.
+			if (m_hostServicesReady)
+			{
+				const auto loadResult = m_pluginManager.LoadAll(&m_hostServices);
+				if (!loadResult)
+				{
+					if(*pReturnError==nullptr) *pReturnError = new char[1024];
+					sprintf_s(*pReturnError, 1024, "v1 plugin '%s' onLoad failed: %s",
+						loadResult.error().dllName.c_str(),
+						loadResult.error().detail.c_str());
+					bResult=false;
+				}
 			}
 
 			// Record DX ptr in case CLI introduces it later
@@ -1694,19 +1899,17 @@ bool CEXEBlock::InitDebug(HINSTANCE hInstance, LPVOID pDHookS, LPVOID pDHookJ, L
 					}
 					else
 					{
-						// Locate function ptr from DLL
-						uintptr_t dwAdd = (uintptr_t)Hook_GetProcAddress(hDLLMod[dll], pStr);
+						// v1-aware resolution (legacy names behave exactly as before;
+						// canonical tokens bridge to thunks — see design doc).
+						const uintptr_t dwAdd = ResolveExeCommandAddress(pStr, hDLLMod[dll], dll, pReturnError);
 						if(dwAdd!=0)
 						{
 							*(pProgramRefPtr+ref)=dwAdd;
 						}
 						else
 						{
-							// Exit loop
+							// Exit loop (diagnostic already recorded by the resolver)
 							g_bSuccessfulDLLLinks=false;
-							if(*pReturnError==nullptr) *pReturnError = new char[1024];
-							int dlli = dll - 1; if(dlli<0) dlli=0;
-							sprintf_s(*pReturnError, 1024, "Could not find function '%s' in %lu:%s", pStr, static_cast<unsigned long>(dll), (LPSTR)m_pDLLFilenameArray[dlli]);
 							bResult=false;
 							break;
 						}
@@ -1988,21 +2191,23 @@ void CEXEBlock::Free(void)
 	// [CORE] Close any memory created for glob (allocated with new char[])
 	if ( g_pGlob && g_pGlob->pDynMemPtr ) SafeDeleteArray ( g_pGlob->pDynMemPtr );
 
+	// v1 plugin lifecycle (spec §5.4): reverse-order onUnload + Dbp_ShutdownPlugin
+	// before Clear() releases pluginManager/host state and before modules unload.
+	m_pluginManager.ShutdownAll(m_hostServicesReady ? &m_hostServices : nullptr);
+
 	// [EXE] Free Up Data Allocations (from Load)
 	Clear();
 	OutputDebugStringA("[EXEBlock] Free: Clear completed\n");
 
-	// [EXE] Freeing Up
-	if(!g_bSuccessfulDLLLinks)
-		return;
-
-	// leeadd - 010304 - predestructor for better memory management
+	// Call TPC pre-destructors/destructors only for modules that were initialized
+	// (either constructed during InitDebug or fully linked), while ALWAYS
+	// releasing every loaded hDLLMod[] entry so a link failure cannot leak modules.
 	for(int dll=255; dll>=0; dll--)
 	{
-		if(bDLLTPC[dll]==true)
+		if(hDLLMod[dll] && bDLLTPC[dll]==true && (bDLLTPCConstructed[dll] || g_bSuccessfulDLLLinks))
 		{
 			// Call TPC pre-destructor (if any)
-			DLL_Destructor			g_DLL_Destructor;			
+			DLL_Destructor			g_DLL_Destructor;
 			g_DLL_Destructor		= ( DLL_Destructor )	Hook_GetProcAddress( hDLLMod[dll], "?PreDestructor@@YAXXZ" );
 			if (!g_DLL_Destructor)
 				g_DLL_Destructor	= ( DLL_Destructor )	Hook_GetProcAddress( hDLLMod[dll], "PreDestructor" );
@@ -2011,7 +2216,7 @@ void CEXEBlock::Free(void)
 	}
 	for(int dll=255; dll>=0; dll--)
 	{
-		if(bDLLTPC[dll]==true)
+		if(hDLLMod[dll] && bDLLTPC[dll]==true && (bDLLTPCConstructed[dll] || g_bSuccessfulDLLLinks))
 		{
 			// Call TPC destructor (if any)
 			DLL_Destructor			g_DLL_Destructor;
@@ -2019,8 +2224,9 @@ void CEXEBlock::Free(void)
 			if (!g_DLL_Destructor)
 				g_DLL_Destructor	= ( DLL_Destructor )	Hook_GetProcAddress( hDLLMod[dll], "Destructor" );
 			if(g_DLL_Destructor)	g_DLL_Destructor();
-			bDLLTPC[dll]=false;
 		}
+		bDLLTPC[dll]=false;
+		bDLLTPCConstructed[dll]=false;
 		if(hDLLMod[dll])
 		{
 			if(MemoryPE::IsMemoryModule(hDLLMod[dll]))
