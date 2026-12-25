@@ -72,6 +72,7 @@
 #include <stdio.h>
 #include <vector>
 #include <stack>
+#include <string>
 
 //#include "netvoice.h"
 
@@ -155,6 +156,7 @@ sMessage							g_CurrentMessage;
 sSendData							g_SendData;
 DWORD								g_PlayerID					= 0;
 CRITICAL_SECTION					g_csPlayerContext;
+bool								g_bPlayerLockInitialized    = false;
 //CNetVoice*							g_pNetVoice                 = NULL;
 int									g_iConnection				= 0;
 GUID								g_guidDVSessionCT;
@@ -176,7 +178,11 @@ HRESULT CALLBACK DirectPlayVoiceClientMessageHandler ( LPVOID lpvUserContext, DW
 void Constructor ( void )
 {
 	// initialize the critical section
-	InitializeCriticalSection ( &g_csPlayerContext );
+	if ( !g_bPlayerLockInitialized )
+	{
+		InitializeCriticalSection ( &g_csPlayerContext );
+		g_bPlayerLockInitialized = true;
+	}
 	memset ( &g_CurrentMessage, 0, sizeof ( g_CurrentMessage ) );
 
 	#ifdef DARKSDK_COMPILE
@@ -186,11 +192,18 @@ void Constructor ( void )
 
 void Destructor	( void )
 {
-	PLAYER_LOCK();
-//	SAFE_DELETE( g_pNetVoice );
-	MultiplayerDisconnect ( );
-	PLAYER_UNLOCK();
-	DeleteCriticalSection ( &g_csPlayerContext );
+	if ( g_bPlayerLockInitialized )
+	{
+		PLAYER_LOCK();
+		MultiplayerDisconnect ( );
+		PLAYER_UNLOCK();
+		DeleteCriticalSection ( &g_csPlayerContext );
+		g_bPlayerLockInitialized = false;
+	}
+	else
+	{
+		MultiplayerDisconnect ( );
+	}
 }
 
 void ReceiveCoreDataPtr	( LPVOID pCore )
@@ -198,29 +211,39 @@ void ReceiveCoreDataPtr	( LPVOID pCore )
 	g_pGlob = ( GlobStruct* ) pCore;
 
 	if ( !g_pGlob )
+	{
+		#ifndef DARKSDK_COMPILE
+			g_pCreateDeleteStringFunction = NULL;
+		#endif
 		return;
+	}
 
 	#ifndef DARKSDK_COMPILE
+		g_pCreateDeleteStringFunction = g_pGlob->CreateDeleteString;
+
 		// memblock DLL ptrs
-		g_Memblock_GetMemblockExist		= ( MEMBLOCKS_GetMemblockExist	) GetProcAddress ( g_pGlob->g_Memblocks, "?MemblockExist@@YAHH@Z" );
-		g_Memblock_GetMemblockPtr		= ( MEMBLOCKS_GetMemblockPtr	) GetProcAddress ( g_pGlob->g_Memblocks, "?GetMemblockPtr@@YAPEADH@Z" );
-		g_Memblock_GetMemblockSize		= ( MEMBLOCKS_GetMemblockSize	) GetProcAddress ( g_pGlob->g_Memblocks, "?GetMemblockSize@@YAHH@Z" );
-		g_Memblock_MemblockFromImage	= ( MEMBLOCKS_MemblockFromMedia ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateMemblockFromImage@@YAXHH@Z" );
-		g_Memblock_MemblockFromBitmap	= ( MEMBLOCKS_MemblockFromMedia ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateMemblockFromBitmap@@YAXHH@Z" );
-		g_Memblock_MemblockFromSound	= ( MEMBLOCKS_MemblockFromMedia ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateMemblockFromSound@@YAXHH@Z" );
-		g_Memblock_MemblockFromMesh		= ( MEMBLOCKS_MemblockFromMedia ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateMemblockFromMesh@@YAXHH@Z" );
-		g_Memblock_ImageFromMemblock	= ( MEMBLOCKS_MediaFromMemblock ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateImageFromMemblock@@YAXHH@Z" );
-		g_Memblock_BitmapFromMemblock	= ( MEMBLOCKS_MediaFromMemblock ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateBitmapFromMemblock@@YAXHH@Z" );
-		g_Memblock_SoundFromMemblock	= ( MEMBLOCKS_MediaFromMemblock ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateSoundFromMemblock@@YAXHH@Z" );
-		g_Memblock_MeshFromMemblock		= ( MEMBLOCKS_MediaFromMemblock ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateMeshFromMemblock@@YAXHH@Z" );
-		g_Memblock_MakeMemblock			= ( MEMBLOCKS_MakeMemblock		) GetProcAddress ( g_pGlob->g_Memblocks, "?MakeMemblock@@YAXHH@Z" );
-		g_Memblock_DeleteMemblock		= ( MEMBLOCKS_DeleteMemblock	) GetProcAddress ( g_pGlob->g_Memblocks, "?DeleteMemblock@@YAXH@Z" );
+		if ( g_pGlob->g_Memblocks )
+		{
+			g_Memblock_GetMemblockExist		= ( MEMBLOCKS_GetMemblockExist	) GetProcAddress ( g_pGlob->g_Memblocks, "?MemblockExist@@YAHH@Z" );
+			g_Memblock_GetMemblockPtr		= ( MEMBLOCKS_GetMemblockPtr	) GetProcAddress ( g_pGlob->g_Memblocks, "?GetMemblockPtr@@YAPEADH@Z" );
+			g_Memblock_GetMemblockSize		= ( MEMBLOCKS_GetMemblockSize	) GetProcAddress ( g_pGlob->g_Memblocks, "?GetMemblockSize@@YAHH@Z" );
+			g_Memblock_MemblockFromImage	= ( MEMBLOCKS_MemblockFromMedia ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateMemblockFromImage@@YAXHH@Z" );
+			g_Memblock_MemblockFromBitmap	= ( MEMBLOCKS_MemblockFromMedia ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateMemblockFromBitmap@@YAXHH@Z" );
+			g_Memblock_MemblockFromSound	= ( MEMBLOCKS_MemblockFromMedia ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateMemblockFromSound@@YAXHH@Z" );
+			g_Memblock_MemblockFromMesh		= ( MEMBLOCKS_MemblockFromMedia ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateMemblockFromMesh@@YAXHH@Z" );
+			g_Memblock_ImageFromMemblock	= ( MEMBLOCKS_MediaFromMemblock ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateImageFromMemblock@@YAXHH@Z" );
+			g_Memblock_BitmapFromMemblock	= ( MEMBLOCKS_MediaFromMemblock ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateBitmapFromMemblock@@YAXHH@Z" );
+			g_Memblock_SoundFromMemblock	= ( MEMBLOCKS_MediaFromMemblock ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateSoundFromMemblock@@YAXHH@Z" );
+			g_Memblock_MeshFromMemblock		= ( MEMBLOCKS_MediaFromMemblock ) GetProcAddress ( g_pGlob->g_Memblocks, "?CreateMeshFromMemblock@@YAXHH@Z" );
+			g_Memblock_MakeMemblock			= ( MEMBLOCKS_MakeMemblock		) GetProcAddress ( g_pGlob->g_Memblocks, "?MakeMemblock@@YAXHH@Z" );
+			g_Memblock_DeleteMemblock		= ( MEMBLOCKS_DeleteMemblock	) GetProcAddress ( g_pGlob->g_Memblocks, "?DeleteMemblock@@YAXH@Z" );
+		}
 
 		// media DLL ptrs
-		g_Image_GetExist	= ( MEDIA_GetExist ) GetProcAddress ( g_pGlob->g_Image,		"?GetExistEx@@YAHH@Z" );
-		g_Bitmap_GetExist	= ( MEDIA_GetExist ) GetProcAddress ( g_pGlob->g_Bitmap,	"?BitmapExist@@YAHH@Z" );
-		g_Sound_GetExist	= ( MEDIA_GetExist ) GetProcAddress ( g_pGlob->g_Sound,		"?GetSoundExist@@YAHH@Z" );
-		g_Basic3D_GetExist	= ( MEDIA_GetExist ) GetProcAddress ( g_pGlob->g_Basic3D,	"?GetMeshExist@@YAHH@Z" );
+		g_Image_GetExist	= g_pGlob->g_Image   ? ( MEDIA_GetExist ) GetProcAddress ( g_pGlob->g_Image,   "?GetExistEx@@YAHH@Z" )   : NULL;
+		g_Bitmap_GetExist	= g_pGlob->g_Bitmap  ? ( MEDIA_GetExist ) GetProcAddress ( g_pGlob->g_Bitmap,  "?BitmapExist@@YAHH@Z" )  : NULL;
+		g_Sound_GetExist	= g_pGlob->g_Sound   ? ( MEDIA_GetExist ) GetProcAddress ( g_pGlob->g_Sound,   "?GetSoundExist@@YAHH@Z" ) : NULL;
+		g_Basic3D_GetExist	= g_pGlob->g_Basic3D ? ( MEDIA_GetExist ) GetProcAddress ( g_pGlob->g_Basic3D, "?GetMeshExist@@YAHH@Z" ) : NULL;
 	#else
 		g_Memblock_GetMemblockExist		= dbMemblockExist;
 		g_Memblock_GetMemblockPtr		= dbGetMemblockPtr;
@@ -264,37 +287,53 @@ int	MultiplayerGetPlayerCount ( void )
 
 static char* SetupString ( const char* szInput )
 {
-	char* pReturn = NULL;
-	DWORD dwSize  = strlen ( szInput );
+	if ( !g_pGlob || !g_pGlob->CreateDeleteString )
+		return NULL;
 
-	g_pGlob->CreateDeleteString((DWORD_PTR*)&pReturn, dwSize + 1 );
+	if ( !szInput )
+		szInput = "";
+
+	char* pReturn = NULL;
+	const size_t len = strlen ( szInput );
+	if ( len >= static_cast<size_t>(MAXDWORD) )
+		return NULL;
+
+	g_pGlob->CreateDeleteString((DWORD_PTR*)&pReturn, static_cast<DWORD>(len + 1) );
 
 	if ( !pReturn )
 		return NULL;
 
-	memcpy ( pReturn, szInput, dwSize );
+	if ( len > 0 )
+		memcpy ( pReturn, szInput, len );
 
-	pReturn [ dwSize ] = 0;
+	pReturn [ len ] = 0;
 
 	return pReturn;
 }
 
 DWORD_PTR MultiplayerGetPlayerName( DWORD_PTR pDestStr, int iID )
 {
-	if ( iID >= (int) g_PlayerList.size ( ) )
-		return (DWORD_PTR)SetupString ( "" );
+	if ( pDestStr && g_pGlob && g_pGlob->CreateDeleteString )
+		g_pGlob->CreateDeleteString ( (DWORD_PTR*)&pDestStr, 0 );
 
-	return (DWORD_PTR)SetupString ( g_PlayerList [ iID ].strPlayerName );
+	std::string name;
+	if ( g_bPlayerLockInitialized ) PLAYER_LOCK();
+	if ( iID >= 0 && static_cast<size_t>(iID) < g_PlayerList.size ( ) )
+		name = g_PlayerList [ static_cast<size_t>(iID) ].strPlayerName;
+	if ( g_bPlayerLockInitialized ) PLAYER_UNLOCK();
+
+	return reinterpret_cast<DWORD_PTR>( SetupString ( name.c_str() ) );
 }
 
 DWORD MultiplayerGetPlayerID ( int iID )
 {
 	// get the ID of a given player
-
-	if ( iID >= (int) g_PlayerList.size ( ) )
-		return 0;
-
-	return g_PlayerList [ iID ].dpnidPlayer;
+	DWORD id = 0;
+	if ( g_bPlayerLockInitialized ) PLAYER_LOCK();
+	if ( iID >= 0 && static_cast<size_t>(iID) < g_PlayerList.size ( ) )
+		id = g_PlayerList [ static_cast<size_t>(iID) ].dpnidPlayer;
+	if ( g_bPlayerLockInitialized ) PLAYER_UNLOCK();
+	return id;
 }
 
 void MultiplayerDisconnect ( void )
@@ -520,7 +559,7 @@ void MultiplayerConnectToTCPServer ( char* szName, char* szIP, DWORD dwPort )
 	WCHAR*					wszHostName			= NULL;		// host name
 
 	// copy the name of the server into the global string array
-	strcpy ( g_szName, szName );
+	strncpy_s ( g_szName, sizeof(g_szName), szName, _TRUNCATE );
 
 	// clear player list right away
 //	g_HostList.clear();
@@ -676,7 +715,7 @@ void MultiplayerSendMessageString ( char* szString, int iGUA )
 		return;
 
 	// copy the string into the send data
-	strcpy ( g_SendData.szString, szString );
+	strncpy_s ( g_SendData.szString, sizeof(g_SendData.szString), szString, _TRUNCATE );
 	g_SendData.dwFlags = ( DWORD ) iGUA;
 
 	// now send the message
@@ -856,7 +895,7 @@ void SendMessageTo ( DPNID dpnidTarget, eSendType eDataType )
 				// ALL or JUST ONE
 				if ( g_iDPServerSendTo==0 )
 					g_pDPServer->SendTo ( DPNID_ALL_PLAYERS_GROUP, &send, 1, dwTimeOut, NULL, &hAsync, dwFlag );
-				else
+				else if ( g_iDPServerSendTo >= 2 && static_cast<size_t>(g_iDPServerSendTo - 2) < g_PlayerList.size() )
 					g_pDPServer->SendTo ( g_PlayerList [ g_iDPServerSendTo-2 ].dpnidPlayer, &send, 1, dwTimeOut, NULL, &hAsync, dwFlag );
 			}
 			else
@@ -1272,13 +1311,10 @@ void MultiplayerGetMessageMemblock ( int iMemblock )
 
 DWORD_PTR MultiplayerGetMessageString( DWORD_PTR pDestStr )
 {
-	//strcpy ( szString, g_CurrentMessage.szString );
+	if ( pDestStr && g_pGlob && g_pGlob->CreateDeleteString )
+		g_pGlob->CreateDeleteString ( (DWORD_PTR*)&pDestStr, 0 );
 
-	//delete [ ] g_CurrentMessage.pDataEx;
-
-	//memcpy ( szString, ( char* ) &g_CurrentMessage.pData, g_CurrentMessage.dwSize );
-
-	return (DWORD_PTR)SetupString ( g_CurrentMessage.szString );
+	return reinterpret_cast<DWORD_PTR>( SetupString ( g_CurrentMessage.szString ) );
 }
 
 int MultiplayerGetQueueSize ( int iType )

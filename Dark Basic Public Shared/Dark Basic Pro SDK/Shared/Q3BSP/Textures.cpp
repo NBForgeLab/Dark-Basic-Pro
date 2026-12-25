@@ -5,6 +5,21 @@
 
 extern LPDIRECT3DDEVICE9		m_pD3D;
 
+namespace
+{
+	inline D3DPOOL DefaultTexPool ( IDirect3DDevice9* pDevice )
+	{
+		if ( !pDevice ) return D3DPOOL_MANAGED;
+		IDirect3DDevice9Ex* pEx = NULL;
+		if ( SUCCEEDED ( pDevice->QueryInterface ( __uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&pEx) ) ) && pEx )
+		{
+			pEx->Release ( );
+			return D3DPOOL_DEFAULT;
+		}
+		return D3DPOOL_MANAGED;
+	}
+}
+
 struct _Textures Textures;
 
 extern files_found Q3A_Resources;
@@ -128,7 +143,7 @@ int _Textures::Load_By_RAW_Data ( byte* data, int length, LPSTR FileName, TexOpt
 														m_pD3D, data, length,
 														D3DX_DEFAULT, D3DX_DEFAULT,
 //														D3DX_DEFAULT, 0, format, D3DPOOL_MANAGED,
-														2, 0, format, D3DPOOL_MANAGED,
+														2, 0, format, DefaultTexPool ( m_pD3D ),
 														D3DX_DEFAULT, D3DX_DEFAULT,
 														options.ColorKey,
 														&info, NULL, &Textures.Tex[n].lpD3DTex
@@ -298,7 +313,7 @@ int _Textures::Load_LightMap_By_FileName ( LPSTR FileName )
 	HRESULT hr = D3DXCreateTextureFromFileInMemoryEx (
 													//	m_pD3D, data, length, D3DX_DEFAULT, D3DX_DEFAULT, D3DX_DEFAULT, 0,
 														m_pD3D, data, length, D3DX_DEFAULT, D3DX_DEFAULT, 2, 0,
-														D3DFMT_UNKNOWN, D3DPOOL_MANAGED, D3DX_FILTER_NONE, D3DX_DEFAULT, 0, &info, NULL, &LightMap [ n ].lpD3DTex
+														D3DFMT_UNKNOWN, DefaultTexPool ( m_pD3D ), D3DX_FILTER_NONE, D3DX_DEFAULT, 0, &info, NULL, &LightMap [ n ].lpD3DTex
 													 );
 
 	LightMap [ n ].original_width  = info.Width;
@@ -528,7 +543,7 @@ int _Textures::Load_By_FileName_Q3A ( LPSTR FileName, BOOL forceload )
 	HRESULT hr = D3DXCreateTextureFromFileInMemoryEx
 		(
 		m_pD3D, data, length,
-		D3DX_DEFAULT, D3DX_DEFAULT, D3DX_DEFAULT, 0, D3DFMT_UNKNOWN, D3DPOOL_MANAGED, D3DX_DEFAULT, D3DX_DEFAULT, 0, &info, NULL,
+		D3DX_DEFAULT, D3DX_DEFAULT, D3DX_DEFAULT, 0, D3DFMT_UNKNOWN, DefaultTexPool ( m_pD3D ), D3DX_DEFAULT, D3DX_DEFAULT, 0, &info, NULL,
 		&Textures.Tex [ n ].lpD3DTex
 	);
 	

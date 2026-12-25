@@ -4812,3 +4812,45 @@ static void BT_Intern_SmoothTerrain(s_BT_terrain* Terrain)
 	}
 }
 // === END FUNCTION ===
+
+// DBPro x64 ABI adapters: keep Include/BlitzTerrain.h float signatures intact
+// for C++ callers while exposing DWORD float-bit exports matching Resource.rc.
+namespace
+{
+	inline DWORD BT_FloatToDword(float value)
+	{
+		DWORD bits = 0;
+		memcpy(&bits, &value, sizeof(bits));
+		return bits;
+	}
+}
+
+__declspec(dllexport) DWORD BT_GetGroundHeight_DBP(unsigned long terrainid, float x, float z, bool Round)
+{
+	return BT_FloatToDword(BT_GetGroundHeight(terrainid, x, z, Round));
+}
+
+__declspec(dllexport) DWORD BT_GetGroundHeight_DBP(unsigned long terrainid, float x, float z)
+{
+	return BT_FloatToDword(BT_GetGroundHeight(terrainid, x, z));
+}
+
+__declspec(dllexport) DWORD BT_GetTerrainSize_DBP(unsigned long terrainid)
+{
+	return BT_FloatToDword(BT_GetTerrainSize(terrainid));
+}
+
+__declspec(dllexport) DWORD BT_GetSectorPositionX_DBP(unsigned long terrainid, unsigned long LODLevel, unsigned long SectorID)
+{
+	return BT_FloatToDword(BT_GetSectorPositionX(terrainid, LODLevel, SectorID));
+}
+
+__declspec(dllexport) DWORD BT_GetSectorPositionY_DBP(unsigned long terrainid, unsigned long LODLevel, unsigned long SectorID)
+{
+	return BT_FloatToDword(BT_GetSectorPositionY(terrainid, LODLevel, SectorID));
+}
+
+__declspec(dllexport) DWORD BT_GetSectorPositionZ_DBP(unsigned long terrainid, unsigned long LODLevel, unsigned long SectorID)
+{
+	return BT_FloatToDword(BT_GetSectorPositionZ(terrainid, LODLevel, SectorID));
+}

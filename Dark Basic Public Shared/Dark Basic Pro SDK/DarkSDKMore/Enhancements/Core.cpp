@@ -103,6 +103,6 @@ void SetupErrorCodes ( void )
 void Error ( int iID )
 {
 	char szNum[512];
-	sprintf ( szNum, "Enhancement Runtime Error %d", iID );
+	snprintf ( szNum, sizeof(szNum), "Enhancement Runtime Error %d", iID );
 	RunTimeError ( 0, szNum );
 }

@@ -15,6 +15,23 @@ extern LPGGIMMEDIATECONTEXT		m_pImmediateContext;
 
 extern HANDLE g_hLMHeap;
 
+#ifndef DX11
+namespace
+{
+	inline bool IsD3D9ExDevice ( IDirect3DDevice9* pDevice )
+	{
+		if ( !pDevice ) return false;
+		IDirect3DDevice9Ex* pEx = NULL;
+		if ( SUCCEEDED ( pDevice->QueryInterface ( __uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&pEx) ) ) && pEx )
+		{
+			pEx->Release ( );
+			return true;
+		}
+		return false;
+	}
+}
+#endif
+
 LMTexture::LMTexture( int sizeU, int sizeV )
 {
 	New ( sizeU, sizeV );
@@ -320,7 +337,8 @@ void LMTexture::CopyToTexture( )
 	// free work texture
 	SAFE_RELEASE(pTexture);
 	#else
-	HRESULT hRes = D3DXCreateTexture ( m_pD3D, iSizeU, iSizeV, 1, 0, GGFMT_A8R8G8B8, D3DPOOL_MANAGED, &pTexture );
+	const D3DPOOL stagingPool = IsD3D9ExDevice ( m_pD3D ) ? D3DPOOL_SYSTEMMEM : D3DPOOL_MANAGED;
+	HRESULT hRes = D3DXCreateTexture ( m_pD3D, iSizeU, iSizeV, 1, 0, GGFMT_A8R8G8B8, stagingPool, &pTexture );
 	if ( pTexture==NULL )
 	{
 		char wserr[512];
@@ -374,7 +392,7 @@ void LMTexture::CopyToTexture( )
 	if ( pNodeSpace ) delete pNodeSpace;
 	pNodeSpace = 0;
 
-	D3DXCreateTexture ( m_pD3D, iSizeU, iSizeV, 1, 0, GGFMT_DXT1, D3DPOOL_MANAGED, &pTextureDDS );
+	D3DXCreateTexture ( m_pD3D, iSizeU, iSizeV, 1, 0, GGFMT_DXT1, stagingPool, &pTextureDDS );
 	if ( pTextureDDS==NULL )
 	{
 		char pDetails[512];
@@ -473,20 +491,30 @@ void LMTexture::SaveTexture( char* pNewFilename )
 	D3DXCreateTexture ( m_pD3D, iSizeU, iSizeV, 1, 0, GGFMT_DXT1, D3DPOOL_DEFAULT, &pNewVideoDDS );
 	if ( pNewVideoDDS )
 	{
-		LPGGSURFACE pDstSurface;
-		pNewVideoDDS->GetSurfaceLevel ( 0, &pDstSurface );
-		if ( pDstSurface )
+		if ( IsD3D9ExDevice ( m_pD3D ) )
 		{
-			LPGGSURFACE pSrcSurface;
-			pTextureDDS->GetSurfaceLevel ( 0, &pSrcSurface );
-			if ( pSrcSurface )
-			{
-				HRESULT hRes = D3DXLoadSurfaceFromSurface ( pDstSurface, NULL, NULL, pSrcSurface, NULL, NULL, D3DX_DEFAULT, 0 );
-				if ( hRes==S_OK ) bCopiedToVideoMemorySuccessfully = true;
-				pSrcSurface->Release( );
-			}
-			pDstSurface->Release( );
+			if ( SUCCEEDED ( m_pD3D->UpdateTexture ( pTextureDDS, pNewVideoDDS ) ) )
+				bCopiedToVideoMemorySuccessfully = true;
 		}
+		else
+		{
+			LPGGSURFACE pDstSurface;
+			pNewVideoDDS->GetSurfaceLevel ( 0, &pDstSurface );
+			if ( pDstSurface )
+			{
+				LPGGSURFACE pSrcSurface;
+				pTextureDDS->GetSurfaceLevel ( 0, &pSrcSurface );
+				if ( pSrcSurface )
+				{
+					HRESULT hRes = D3DXLoadSurfaceFromSurface ( pDstSurface, NULL, NULL, pSrcSurface, NULL, NULL, D3DX_DEFAULT, 0 );
+					if ( hRes==S_OK ) bCopiedToVideoMemorySuccessfully = true;
+					pSrcSurface->Release( );
+				}
+				pDstSurface->Release( );
+			}
+		}
+		if ( !bCopiedToVideoMemorySuccessfully )
+			SAFE_RELEASE ( pNewVideoDDS );
 	}
 	if ( bCopiedToVideoMemorySuccessfully==true )
 	{

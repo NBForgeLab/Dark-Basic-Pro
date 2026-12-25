@@ -247,7 +247,10 @@ void AddFileToBlock ( int iID, char* szFile )
 		if ( newFileName[i] == '\\' ) newFileName[i] = '/';
 	}
 
-	g_FileBlocks [ iID ].pZip->Add ( newFileName, newFileName );
+	if ( g_FileBlocks [ iID ].pZip->Add ( newFileName, newFileName ) )
+	{
+		g_FileBlocks [ iID ].iFileCount++;
+	}
 }
 
 void RemoveFileFromBlock ( int iID, char* /*dwFile*/ )
@@ -283,6 +286,7 @@ void CloseFileBlock ( int iID )
 		g_FileBlocks [ iID ].pZip->Close ( );
 		SAFE_DELETE ( g_FileBlocks [ iID ].pZip );
 	}
+	g_FileBlocks [ iID ].iFileCount = 0;
 }
 
 void ExtractFileFromBlock ( int iID, const char* szFilename, const char* szPath )
@@ -391,6 +395,7 @@ void DeleteFileBlock ( int iID )
 		return;
 
 	SAFE_DELETE ( g_FileBlocks [ iID ].pZip );
+	g_FileBlocks [ iID ].iFileCount = 0;
 }
 
 void PerformCheckListForFileBlockData ( int iID )
@@ -507,17 +512,19 @@ int GetFileBlockSize ( int iID )
 	if ( !CheckID ( iID ) || !CheckData ( iID ) )
 		return 0;
 
-	SaveFileBlock ( iID );
-
-	HANDLE hfile = GG_CreateFile ( g_FileBlocks [ iID ].szName, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+	// Never call SaveFileBlock here: GetFileBlockSize is a read-only query and
+	// SaveFileBlock closes the active zip handle, breaking subsequent adds.
+	HANDLE hfile = GG_CreateFile ( g_FileBlocks [ iID ].szName, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
 	if ( hfile == INVALID_HANDLE_VALUE )
 		return 0;
 
-	DWORD dwFileSizeHigh = 0;
-	DWORD dwFileSize = GetFileSize ( hfile, &dwFileSizeHigh );
+	LARGE_INTEGER fileSize{};
+	const BOOL ok = GetFileSizeEx ( hfile, &fileSize );
 	CloseHandle ( hfile );
+	if ( !ok || fileSize.QuadPart < 0 )
+		return 0;
 
-	return static_cast<int>( dwFileSize );
+	return ( fileSize.QuadPart > INT_MAX ) ? INT_MAX : static_cast<int>( fileSize.QuadPart );
 }
 
 int GetFileBlockCount ( int iID )
@@ -525,7 +532,8 @@ int GetFileBlockCount ( int iID )
 	if ( !CheckID ( iID ) || !CheckData ( iID ) )
 		return 0;
 
-	return g_FileBlocks [ iID ].pZip->GetFileCount();
+	const int zipCount = static_cast<int>( g_FileBlocks [ iID ].pZip->GetFileCount() );
+	return ( zipCount > g_FileBlocks [ iID ].iFileCount ) ? zipCount : g_FileBlocks [ iID ].iFileCount;
 }
 
 int GetFileBlockDataExists ( int iID, char* szFile )

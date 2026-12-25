@@ -71,7 +71,7 @@ DARKSDK void CreateFileMap ( int iID, DWORD_PTR dwName, DWORD dwSize )
 	if ( !CheckFileMapID ( iID ) )
 		return;
 
-	if ( !IsReadablePointer(dwName) )
+	if ( dwSize == 0 || !IsReadablePointer(dwName) )
 		return;
 
 	char szSafeName[256];
@@ -80,7 +80,16 @@ DARKSDK void CreateFileMap ( int iID, DWORD_PTR dwName, DWORD dwSize )
 		return;
 
 	SAFE_DELETE ( g_FileMap [ iID ].pIPC );
-	g_FileMap [ iID ].pIPC = new cIPC ( szSafeName, dwSize );
+	g_FileMap [ iID ].szName[0] = '\0';
+
+	cIPC* pIPC = new cIPC ( szSafeName, dwSize );
+	if ( !pIPC->IsValid() )
+	{
+		delete pIPC;
+		return;
+	}
+
+	g_FileMap [ iID ].pIPC = pIPC;
 	strcpy_s ( g_FileMap [ iID ].szName, sizeof(g_FileMap [ iID ].szName), szSafeName );
 }
 
@@ -97,19 +106,20 @@ DARKSDK void OpenFileMap ( int iID, DWORD_PTR dwName )
 	if ( szSafeName[0] == '\0' )
 		return;
 
-	if ( g_FileMap [ iID ].pIPC == nullptr )
-	{		
-		g_FileMap [ iID ].pIPC = new cIPC ( szSafeName, 0 );
-		strcpy_s ( g_FileMap [ iID ].szName, sizeof(g_FileMap [ iID ].szName), szSafeName );
-	}
-	else
+	if ( g_FileMap [ iID ].pIPC == nullptr || strcmp ( g_FileMap [ iID ].szName, szSafeName ) != 0 )
 	{
-		if ( strcmp ( g_FileMap [ iID ].szName, szSafeName ) != 0 )
+		SAFE_DELETE ( g_FileMap [ iID ].pIPC );
+		g_FileMap [ iID ].szName[0] = '\0';
+
+		cIPC* pIPC = new cIPC ( szSafeName, 0 );
+		if ( !pIPC->IsValid() )
 		{
-			SAFE_DELETE ( g_FileMap [ iID ].pIPC );
-			g_FileMap [ iID ].pIPC = new cIPC ( szSafeName, 0 );
-			strcpy_s ( g_FileMap [ iID ].szName, sizeof(g_FileMap [ iID ].szName), szSafeName );
+			delete pIPC;
+			return;
 		}
+
+		g_FileMap [ iID ].pIPC = pIPC;
+		strcpy_s ( g_FileMap [ iID ].szName, sizeof(g_FileMap [ iID ].szName), szSafeName );
 	}
 }
 
@@ -134,6 +144,8 @@ DARKSDK DWORD GetFileMapDWORD ( int iID, DWORD dwOffset )
 
 	DWORD dwValue = 0;
 	g_FileMap [ iID ].pIPC->ReceiveBuffer ( &dwValue, dwOffset, sizeof ( dwValue ) );
+	if ( ::GetLastError() == WAIT_TIMEOUT )
+		Error ( 13 );
 	return dwValue;
 }
 
@@ -147,9 +159,18 @@ DARKSDK DWORD_PTR GetFileMapString ( DWORD_PTR dwDestStr, int iID, DWORD dwOffse
 	if ( !CheckFileMapID(iID) || !g_FileMap [ iID ].pIPC )
 		return 0;
 
+	const DWORD capacity = g_FileMap [ iID ].pIPC->GetSize();
+	if ( dwOffset >= capacity )
+		return reinterpret_cast<DWORD_PTR>( SetupString ( "" ) );
+
+	const size_t avail = static_cast<size_t>( capacity - dwOffset );
+	const DWORD readLen = static_cast<DWORD>( (avail < 255) ? avail : 255 );
+
 	char szString [ 256 ] = {};
-	g_FileMap [ iID ].pIPC->ReceiveBuffer ( szString, dwOffset, sizeof ( szString ) - 1 );
-	szString [ sizeof ( szString ) - 1 ] = '\0';
+	g_FileMap [ iID ].pIPC->ReceiveBuffer ( szString, dwOffset, readLen );
+	if ( ::GetLastError() == WAIT_TIMEOUT )
+		Error ( 13 );
+	szString [ readLen ] = '\0';
 
 	char* pReturnString = SetupString ( szString );
 	return reinterpret_cast<DWORD_PTR>(pReturnString);
@@ -162,6 +183,8 @@ DARKSDK DWORD GetFileMapFloat ( int iID, DWORD dwOffset )
 
 	float fValue = 0.0f;
 	g_FileMap [ iID ].pIPC->ReceiveBuffer ( &fValue, dwOffset, sizeof ( fValue ) );
+	if ( ::GetLastError() == WAIT_TIMEOUT )
+		Error ( 13 );
 	DWORD dwResult = 0;
 	memcpy ( &dwResult, &fValue, sizeof(dwResult) );
 	return dwResult;
@@ -173,6 +196,8 @@ DARKSDK void SetFileMapDWORD ( int iID, DWORD dwOffset, DWORD dwValue )
 		return;
 
 	g_FileMap [ iID ].pIPC->SendBuffer ( &dwValue, dwOffset, sizeof ( dwValue ) );
+	if ( ::GetLastError() == WAIT_TIMEOUT )
+		Error ( 13 );
 }
 
 DARKSDK void SetFileMapString ( int iID, DWORD dwOffset, DWORD_PTR dwString )
@@ -183,17 +208,29 @@ DARKSDK void SetFileMapString ( int iID, DWORD dwOffset, DWORD_PTR dwString )
 	if ( !IsReadablePointer(dwString) )
 		return;
 
-	size_t stringLen = SafeStrLen(dwString);
-	const char* pString = reinterpret_cast<const char*>(dwString);
+	const DWORD capacity = g_FileMap [ iID ].pIPC->GetSize();
+	if ( dwOffset >= capacity )
+		return;
 
-	// Clear out destination slot
-	char szBlank [ 256 ] = {};
-	g_FileMap [ iID ].pIPC->SendBuffer ( szBlank, dwOffset, sizeof ( szBlank ) );
+	const size_t avail = static_cast<size_t>( capacity - dwOffset );
+	const size_t slotSize = (avail < 256) ? avail : 256;
+	const size_t maxChars = slotSize - 1;
 
-	if ( stringLen > 0 )
+	char szSlot [ 256 ] = {};
+	const size_t stringLen = SafeStrLen(dwString);
+	const size_t copyLen = (stringLen < maxChars) ? stringLen : maxChars;
+	if ( copyLen > 0 )
 	{
-		g_FileMap [ iID ].pIPC->SendBuffer ( pString, dwOffset, static_cast<DWORD>(stringLen) );
+		memcpy ( szSlot, reinterpret_cast<const char*>(dwString), copyLen );
 	}
+	szSlot [ copyLen ] = '\0';
+
+	// Single atomic write: clears stale tail bytes, clamps to the 256-byte
+	// string slot (max 255 chars + NUL), and preserves NUL termination even
+	// near the end of the mapped buffer.
+	g_FileMap [ iID ].pIPC->SendBuffer ( szSlot, dwOffset, static_cast<DWORD>(slotSize) );
+	if ( ::GetLastError() == WAIT_TIMEOUT )
+		Error ( 13 );
 }
 
 DARKSDK void SetFileMapFloat ( int iID, DWORD dwOffset, float fValue )
@@ -202,6 +239,8 @@ DARKSDK void SetFileMapFloat ( int iID, DWORD dwOffset, float fValue )
 		return;
 
 	g_FileMap [ iID ].pIPC->SendBuffer ( &fValue, dwOffset, sizeof ( fValue ) );
+	if ( ::GetLastError() == WAIT_TIMEOUT )
+		Error ( 13 );
 }
 
 DARKSDK void SetEventAndWait ( int iID )

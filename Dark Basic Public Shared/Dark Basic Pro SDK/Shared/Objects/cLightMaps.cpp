@@ -8,6 +8,21 @@ extern LPDIRECT3DDEVICE9 m_pD3D;
 extern bool EnsureTextureStageValid ( sMesh* pMesh, int iTextureStage );
 extern cUniverse* g_pUniverse;
 
+namespace
+{
+	inline bool IsD3D9ExDevice ( IDirect3DDevice9* pDevice )
+	{
+		if ( !pDevice ) return false;
+		IDirect3DDevice9Ex* pEx = NULL;
+		if ( SUCCEEDED ( pDevice->QueryInterface ( __uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&pEx) ) ) && pEx )
+		{
+			pEx->Release ( );
+			return true;
+		}
+		return false;
+	}
+}
+
 // Functions
 cLightMaps::~cLightMaps ( )
 {
@@ -1649,12 +1664,14 @@ void cLightMapConsolidation::Init ( DWORD dwWidth, DWORD dwHeight, int* piLightM
 	m_dwLumelStore = (DWORD*)new char [ dwSize ];
 	memset ( m_dwLumelStore, 0, dwSize );
 
+	const D3DPOOL masterPool = IsD3D9ExDevice ( m_pD3D ) ? D3DPOOL_SYSTEMMEM : D3DPOOL_MANAGED;
+
 	// create our new MASTER texture
-	if ( FAILED ( m_pD3D->CreateTexture ( m_iSize, m_iSize, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &m_pMasterTexture, NULL ) ) )
+	if ( FAILED ( m_pD3D->CreateTexture ( m_iSize, m_iSize, 1, 0, D3DFMT_A8R8G8B8, masterPool, &m_pMasterTexture, NULL ) ) )
 		return;
 
 	// create our DDS MASTER texture (the final one to be used)
-	if ( FAILED ( m_pD3D->CreateTexture ( m_iSize, m_iSize, 1, 0, D3DFMT_DXT1, D3DPOOL_MANAGED, &m_pMasterTextureDDS, NULL ) ) )
+	if ( FAILED ( m_pD3D->CreateTexture ( m_iSize, m_iSize, 1, 0, D3DFMT_DXT1, masterPool, &m_pMasterTextureDDS, NULL ) ) )
 		return;
 	
 	// lock master texture once
@@ -1756,6 +1773,24 @@ void cLightMapConsolidation::Complete ( int [[maybe_unused]] iType )
 //			strcpy ( pLMFileBMP, m_pLMFile );
 //			strcat ( pLMFileBMP, ".bmp" );
 //			D3DXSaveTextureToFile ( pLMFileBMP, D3DXIFF_BMP, m_pMasterTexture, NULL );
+		}
+	}
+
+	// Upload SYSTEMMEM staging texture to GPU DEFAULT pool on Direct3D9Ex
+	if ( m_pMasterTextureDDS && IsD3D9ExDevice ( m_pD3D ) )
+	{
+		LPDIRECT3DTEXTURE9 pGpuDDS = NULL;
+		if ( SUCCEEDED ( m_pD3D->CreateTexture ( m_iSize, m_iSize, 1, 0, D3DFMT_DXT1, D3DPOOL_DEFAULT, &pGpuDDS, NULL ) ) && pGpuDDS )
+		{
+			if ( SUCCEEDED ( m_pD3D->UpdateTexture ( m_pMasterTextureDDS, pGpuDDS ) ) )
+			{
+				SAFE_RELEASE ( m_pMasterTextureDDS );
+				m_pMasterTextureDDS = pGpuDDS;
+			}
+			else
+			{
+				SAFE_RELEASE ( pGpuDDS );
+			}
 		}
 	}
 

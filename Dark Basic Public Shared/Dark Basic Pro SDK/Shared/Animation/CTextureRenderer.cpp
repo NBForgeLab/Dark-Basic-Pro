@@ -376,8 +376,14 @@ HRESULT CTextureRenderer::SetMediaType(const AM_MEDIA_TYPE* pmt)
 
     if (!m_pD3D) return E_FAIL;
 
-    HRESULT hr = D3DXCreateTexture(m_pD3D, m_lVidWidth, m_lVidHeight, 1, 0,
-                                   D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &m_pTexture);
+    IDirect3DDevice9Ex* pEx = NULL;
+    const bool bIsEx = SUCCEEDED(m_pD3D->QueryInterface(__uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&pEx))) && pEx;
+    if (pEx) pEx->Release();
+    const DWORD dwUsage = bIsEx ? D3DUSAGE_DYNAMIC : 0;
+    const D3DPOOL pool = bIsEx ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED;
+
+    HRESULT hr = D3DXCreateTexture(m_pD3D, m_lVidWidth, m_lVidHeight, 1, dwUsage,
+                                   D3DFMT_A8R8G8B8, pool, &m_pTexture);
     if (FAILED(hr)) return hr;
 
     D3DSURFACE_DESC ddsd;
@@ -427,7 +433,8 @@ HRESULT CTextureRenderer::CopyBufferToTexture(void)
     BYTE* pBmpBufferMain = pBmpBuffer;
 
     D3DLOCKED_RECT d3dlr;
-    if (FAILED(m_pTexture->LockRect(0, &d3dlr, 0, 0)))
+    const DWORD dwLockFlags = (ddsd.Usage & D3DUSAGE_DYNAMIC) ? D3DLOCK_DISCARD : 0;
+    if (FAILED(m_pTexture->LockRect(0, &d3dlr, 0, dwLockFlags)))
         return E_FAIL;
 
     BYTE* pTxtBuffer = static_cast<BYTE*>(d3dlr.pBits);

@@ -232,8 +232,13 @@ void RunTimeErrorEx(DWORD dwErrorCode, const char* pStrClue, const char* pFuncti
 	}
 
 	// 4. Non-blocking real-time diagnostic output via OutputDebugStringA
+	char szLineSuffix[32] = {};
+	if (sourceLine != 0)
+	{
+		snprintf(szLineSuffix, sizeof(szLineSuffix), ":%u", sourceLine);
+	}
 	char szDbg[1024];
-	snprintf(szDbg, sizeof(szDbg), "[DBP_ERROR] Code %lu (%s): %s%s%s%s%s%s%u (Thread: %lu, Time: %llu us)\n",
+	snprintf(szDbg, sizeof(szDbg), "[DBP_ERROR] Code %lu (%s): %s%s%s%s%s%s (Thread: %lu, Time: %llu us)\n",
 		dwErrorCode,
 		desc,
 		pStrClue ? pStrClue : "No detail",
@@ -241,8 +246,7 @@ void RunTimeErrorEx(DWORD dwErrorCode, const char* pStrClue, const char* pFuncti
 		pFunctionName ? pFunctionName : "",
 		pSourceFile ? " at " : "",
 		pSourceFile ? pSourceFile : "",
-		sourceLine ? ":" : "",
-		sourceLine,
+		szLineSuffix,
 		dwThreadId,
 		static_cast<unsigned long long>(uTimestampUs));
 

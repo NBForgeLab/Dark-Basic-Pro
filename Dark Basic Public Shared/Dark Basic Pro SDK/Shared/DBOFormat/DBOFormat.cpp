@@ -700,12 +700,17 @@ bool cSpecialEffect::ParseEffect ( bool bUseEffectXFile, bool bUseEffectTextures
 					// assign effect texture from FX file
 					if (pstrTextureType != NULL) 
 					{
+						IDirect3DDevice9Ex* pEx = NULL;
+						const bool bIsEx = m_pD3D && SUCCEEDED ( m_pD3D->QueryInterface ( __uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&pEx) ) ) && pEx;
+						if ( pEx ) pEx->Release ( );
+						const D3DPOOL texPool = bIsEx ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED;
+
 						if( _strcmpi( pstrTextureType, "volume" ) == 0 )
 						{
 							// support for internal volume textures
 							LPDIRECT3DVOLUMETEXTURE9 pVolumeTex = NULL;
 							if( SUCCEEDED( D3DXCreateVolumeTextureFromFileEx( m_pD3D, pstrName, 
-								Width, Height, Depth, 1, 0, D3DFMT_UNKNOWN, D3DPOOL_MANAGED,
+								Width, Height, Depth, 1, 0, D3DFMT_UNKNOWN, texPool,
 								D3DX_DEFAULT, D3DX_DEFAULT, 0, NULL, NULL, &pVolumeTex ) ) )
 							{
 								// iTextureStage
@@ -717,7 +722,7 @@ bool cSpecialEffect::ParseEffect ( bool bUseEffectXFile, bool bUseEffectTextures
 							// support for internal cube textures
 							LPDIRECT3DCUBETEXTURE9 pCubeTex = NULL;
 							if( SUCCEEDED( D3DXCreateCubeTextureFromFileEx( m_pD3D, pstrName, 
-								Width, D3DX_DEFAULT, 0, D3DFMT_UNKNOWN, D3DPOOL_MANAGED,
+								Width, D3DX_DEFAULT, 0, D3DFMT_UNKNOWN, texPool,
 								D3DX_DEFAULT, D3DX_DEFAULT, 0, NULL, NULL, &pCubeTex ) ) )
 							{
 								// iTextureStage

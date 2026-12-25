@@ -175,6 +175,12 @@ DARKSDK void Constructor ( void )
 		// loop round for all drives
 		while ( hDevice != INVALID_HANDLE_VALUE )
 		{
+			if ( g_iHardDriveCount >= MAX_HARD_DRIVE )
+			{
+				CloseHandle ( hDevice );
+				break;
+			}
+
 			// get information
 			if ( !DeviceIoControl (
 										hDevice,						// handle to device
@@ -186,7 +192,10 @@ DARKSDK void Constructor ( void )
 										&dwBytesReturned,				// number of bytes returned
 										( LPOVERLAPPED ) NULL			// ignored
 								  ) )
-										return;
+			{
+				CloseHandle ( hDevice );
+				return;
+			}
 
 			// calculate the disk size
 			ULONGLONG TotalBytes = drive.Cylinders.QuadPart * ( ULONG ) drive.TracksPerCylinder * ( ULONG ) drive.SectorsPerTrack * ( ULONG ) drive.BytesPerSector;
@@ -205,7 +214,7 @@ DARKSDK void Constructor ( void )
 			CloseHandle ( hDevice );
 
 			// set up string for next drive
-			sprintf ( szDrive, "\\\\.\\PhysicalDrive%d", ++iIndex );
+			sprintf_s ( szDrive, sizeof(szDrive), "\\\\.\\PhysicalDrive%d", ++iIndex );
 
 			// access the next drive
 			hDevice = CreateFile ( szDrive, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
@@ -230,7 +239,7 @@ DARKSDK void Destructor ( void )
 		}
 		if(pVirtFileEncrypted[f])
 		{
-			delete pVirtFileEncrypted[f];
+			delete[] pVirtFileEncrypted[f];
 			pVirtFileEncrypted[f]=NULL;
 		}
 	}
@@ -327,26 +336,46 @@ DARKSDK int FGetActualTypeValue(int flagvalue)
 		return 0;
 }
 
+static bool TryCopyPath(char* dest, size_t destSize, const char* src)
+{
+	if (!dest || destSize == 0 || !src)
+		return false;
+	const size_t len = strnlen(src, destSize);
+	if (len >= destSize)
+	{
+		dest[0] = '\0';
+		return false;
+	}
+	memcpy(dest, src, len);
+	dest[len] = '\0';
+	return true;
+}
+
 DARKSDK BOOL DB_FileExist(char* Filename)
 {
 	// If no string, no file
 	if (Filename == NULL || !IsReadablePointer((DWORD_PTR)Filename) || Filename[0] == '\0')
 		return FALSE;
 
-	// Uses actual or virtual file..
+	// Uses actual or virtual file when the path fits in _MAX_PATH; for longer
+	// paths probe the OS directly instead of triggering strcpy_s invalid-param abort.
 	char VirtualFilename[_MAX_PATH];
-	strcpy_s(VirtualFilename, sizeof(VirtualFilename), Filename);
-	if (g_pGlob && g_pGlob->UpdateFilenameFromVirtualTable)
-		g_pGlob->UpdateFilenameFromVirtualTable(VirtualFilename);
+	const char* probePath = Filename;
+	if (TryCopyPath(VirtualFilename, sizeof(VirtualFilename), Filename))
+	{
+		if (g_pGlob && g_pGlob->UpdateFilenameFromVirtualTable)
+			g_pGlob->UpdateFilenameFromVirtualTable(VirtualFilename);
 
-	CheckForWorkshopFile(VirtualFilename);
+		CheckForWorkshopFile(VirtualFilename);
+		probePath = VirtualFilename;
+	}
 
-	DWORD dwAttrib = GetFileAttributesA(VirtualFilename);
+	DWORD dwAttrib = GetFileAttributesA(probePath);
 	if (dwAttrib != INVALID_FILE_ATTRIBUTES && !(dwAttrib & FILE_ATTRIBUTE_DIRECTORY))
 		return TRUE;
 
 	// Also check raw filename if VirtualFilename was modified
-	if (strcmp(VirtualFilename, Filename) != 0)
+	if (probePath != Filename && strcmp(probePath, Filename) != 0)
 	{
 		dwAttrib = GetFileAttributesA(Filename);
 		if (dwAttrib != INVALID_FILE_ATTRIBUTES && !(dwAttrib & FILE_ATTRIBUTE_DIRECTORY))
@@ -354,7 +383,7 @@ DARKSDK BOOL DB_FileExist(char* Filename)
 	}
 
 	// Open BASIC Script fallback
-	HANDLE hfile = CreateFileA(VirtualFilename, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	HANDLE hfile = CreateFileA(probePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hfile != INVALID_HANDLE_VALUE)
 	{
 		CloseHandle(hfile);
@@ -369,22 +398,25 @@ DARKSDK DWORD DB_FileSize(char* Filename)
 	if (Filename == NULL || !IsReadablePointer((DWORD_PTR)Filename) || Filename[0] == '\0')
 		return 0;
 
-	// Uses actual or virtual file..
 	char VirtualFilename[_MAX_PATH];
-	strcpy_s(VirtualFilename, sizeof(VirtualFilename), Filename);
-	if (g_pGlob && g_pGlob->UpdateFilenameFromVirtualTable)
-		g_pGlob->UpdateFilenameFromVirtualTable(VirtualFilename);
+	const char* probePath = Filename;
+	if (TryCopyPath(VirtualFilename, sizeof(VirtualFilename), Filename))
+	{
+		if (g_pGlob && g_pGlob->UpdateFilenameFromVirtualTable)
+			g_pGlob->UpdateFilenameFromVirtualTable(VirtualFilename);
 
-	CheckForWorkshopFile(VirtualFilename);
+		CheckForWorkshopFile(VirtualFilename);
+		probePath = VirtualFilename;
+	}
 
 	WIN32_FILE_ATTRIBUTE_DATA fad{};
-	if (GetFileAttributesExA(VirtualFilename, GetFileExInfoStandard, &fad))
+	if (GetFileAttributesExA(probePath, GetFileExInfoStandard, &fad))
 	{
 		if (!(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
 			return fad.nFileSizeLow;
 	}
 
-	if (strcmp(VirtualFilename, Filename) != 0)
+	if (probePath != Filename && strcmp(probePath, Filename) != 0)
 	{
 		if (GetFileAttributesExA(Filename, GetFileExInfoStandard, &fad))
 		{
@@ -394,7 +426,7 @@ DARKSDK DWORD DB_FileSize(char* Filename)
 	}
 
 	// Open BASIC Script fallback
-	HANDLE hfile = CreateFileA(VirtualFilename, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	HANDLE hfile = CreateFileA(probePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hfile == INVALID_HANDLE_VALUE)
 		return 0;
 
@@ -409,15 +441,18 @@ DARKSDK BOOL DB_FileWriteProtected(char* Filename)
 	if (Filename == NULL || !IsReadablePointer((DWORD_PTR)Filename) || Filename[0] == '\0')
 		return FALSE;
 
-	// Uses actual or virtual file..
 	char VirtualFilename[_MAX_PATH];
-	strcpy_s(VirtualFilename, sizeof(VirtualFilename), Filename);
-	if (g_pGlob && g_pGlob->UpdateFilenameFromVirtualTable)
-		g_pGlob->UpdateFilenameFromVirtualTable( VirtualFilename);
+	const char* probePath = Filename;
+	if (TryCopyPath(VirtualFilename, sizeof(VirtualFilename), Filename))
+	{
+		if (g_pGlob && g_pGlob->UpdateFilenameFromVirtualTable)
+			g_pGlob->UpdateFilenameFromVirtualTable( VirtualFilename);
 
-	CheckForWorkshopFile ( VirtualFilename );
+		CheckForWorkshopFile ( VirtualFilename );
+		probePath = VirtualFilename;
+	}
 
-	DWORD flags = GetFileAttributesA(VirtualFilename);
+	DWORD flags = GetFileAttributesA(probePath);
 	if(flags != INVALID_FILE_ATTRIBUTES && (flags & FILE_ATTRIBUTE_READONLY))
 		return TRUE;
 	else
@@ -456,7 +491,9 @@ DARKSDK bool rFindFileInSub(char* currentpath, char* searchfile, char* returnpat
 			if (entryFilename == target)
 			{
 				std::string matchedPath = entry.path().string();
-				strcpy_s(returnpath, 256, matchedPath.c_str());
+				if (matchedPath.size() >= 256)
+					return false;
+				memcpy(returnpath, matchedPath.c_str(), matchedPath.size() + 1);
 				return true;
 			}
 		}
@@ -475,7 +512,8 @@ DARKSDK BOOL DB_FindFileInSubPath(char* filename, char* returnpath)
 		return FALSE;
 
 	char searchfile[MAX_PATH];
-	strcpy_s(searchfile, sizeof(searchfile), filename);
+	if (!TryCopyPath(searchfile, sizeof(searchfile), filename))
+		return FALSE;
 	_strlwr_s(searchfile, sizeof(searchfile));
 
 	return rFindFileInSub(path, searchfile, returnpath) ? TRUE : FALSE;
@@ -548,17 +586,14 @@ DARKSDK BOOL DB_PathExist(char* OriginalPathname)
 		return FALSE;
 
 	// Strip trailing backslashes/slashes for GetFileAttributes
-	char szCleanPath[_MAX_PATH];
-	strcpy_s(szCleanPath, sizeof(szCleanPath), OriginalPathname);
-	size_t len = strlen(szCleanPath);
-	while (len > 1 && (szCleanPath[len - 1] == '\\' || szCleanPath[len - 1] == '/'))
+	std::string cleanPath(OriginalPathname);
+	while (cleanPath.size() > 1 && (cleanPath.back() == '\\' || cleanPath.back() == '/'))
 	{
-		if (len == 3 && szCleanPath[1] == ':') break;
-		szCleanPath[len - 1] = '\0';
-		len--;
+		if (cleanPath.size() == 3 && cleanPath[1] == ':') break;
+		cleanPath.pop_back();
 	}
 
-	DWORD Attribs = GetFileAttributesA(szCleanPath);
+	DWORD Attribs = GetFileAttributesA(cleanPath.c_str());
 	if (Attribs != INVALID_FILE_ATTRIBUTES && (Attribs & FILE_ATTRIBUTE_DIRECTORY))
 		return TRUE;
 
@@ -661,26 +696,32 @@ DARKSDK BOOL DB_ExecuteFileIndi ( DWORD* dwExecuteFileProcess, char* Operation, 
 	char* pDirectory = nullptr;
 	if ( Path && strlen ( Path ) > 0 )
 	{
-		if ( Path[1] == ':' )
+		if ( Path[0] != '\0' && Path[1] == ':' )
 		{
 			// absolute
-			strcpy_s ( szDirectory, sizeof(szDirectory), Path );
+			if (!TryCopyPath(szDirectory, sizeof(szDirectory), Path))
+				return FALSE;
 		}
 		else
 		{
 			// relative
-			_getcwd ( szDirectory, _MAX_PATH );
-			strcat_s ( szDirectory, sizeof(szDirectory), "\\" );
-			strcat_s ( szDirectory, sizeof(szDirectory), Path );
+			if (!_getcwd ( szDirectory, _MAX_PATH ))
+				return FALSE;
+			if (strcat_s ( szDirectory, sizeof(szDirectory), "\\" ) != 0 ||
+			    strcat_s ( szDirectory, sizeof(szDirectory), Path ) != 0)
+				return FALSE;
 		}
 		pDirectory = szDirectory;
 	}
 
 	// Concat Filename and Commandline String
-	char pConcat[512] = {};
-	strcpy_s ( pConcat, sizeof(pConcat), Filename ? Filename : "" );
-	strcat_s ( pConcat, sizeof(pConcat), " " );
-	strcat_s ( pConcat, sizeof(pConcat), String ? String : "" );
+	std::string concat;
+	concat.reserve((Filename ? strlen(Filename) : 0) + (String ? strlen(String) : 0) + 2);
+	if (Filename) concat += Filename;
+	concat += ' ';
+	if (String) concat += String;
+	std::vector<char> cmdLine(concat.begin(), concat.end());
+	cmdLine.push_back('\0');
 
 	// Process priority
 	DWORD dwPriority = NORMAL_PRIORITY_CLASS;
@@ -691,7 +732,7 @@ DARKSDK BOOL DB_ExecuteFileIndi ( DWORD* dwExecuteFileProcess, char* Operation, 
 
 	// Start the process. 
 	if( CreateProcessA(	nullptr,
-						pConcat,	
+						cmdLine.data(),	
 						nullptr, 
 						nullptr, 
 						FALSE,
@@ -733,7 +774,8 @@ DARKSDK BOOL DB_OpenToRead(int FileIndex, char* Filename)
 	{
 		// Uses actual or virtual file..
 		char VirtualFilename[_MAX_PATH];
-		strcpy_s(VirtualFilename, sizeof(VirtualFilename), Filename);
+		if (!TryCopyPath(VirtualFilename, sizeof(VirtualFilename), Filename))
+			return FALSE;
 		if (g_pGlob && g_pGlob->UpdateFilenameFromVirtualTable)
 			g_pGlob->UpdateFilenameFromVirtualTable( VirtualFilename);
 
@@ -742,8 +784,10 @@ DARKSDK BOOL DB_OpenToRead(int FileIndex, char* Filename)
 		// Decrypt and use media
 		if (g_pGlob && g_pGlob->Decrypt)
 			g_pGlob->Decrypt( VirtualFilename );
-		pVirtFileEncrypted[FileIndex] = new char[strlen(VirtualFilename)+1];
-		strcpy_s(pVirtFileEncrypted[FileIndex], strlen(VirtualFilename)+1, VirtualFilename);
+		const size_t virtLen = strnlen(VirtualFilename, sizeof(VirtualFilename));
+		pVirtFileEncrypted[FileIndex] = new char[virtLen + 1];
+		memcpy(pVirtFileEncrypted[FileIndex], VirtualFilename, virtLen);
+		pVirtFileEncrypted[FileIndex][virtLen] = '\0';
 		bRes = DB_OpenToReadCore( FileIndex, VirtualFilename );
 	}
 	return bRes;
@@ -1520,7 +1564,7 @@ DARKSDK void OpenToRead( int f, DWORD_PTR pFilename )
 		return;
 	}
 
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]==NULL)
 		{
@@ -1547,7 +1591,7 @@ DARKSDK void OpenToWrite( int f, DWORD_PTR pFilename )
 		return;
 	}
 
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]==NULL)
 		{
@@ -1570,7 +1614,7 @@ DARKSDK void OpenToWrite( int f, DWORD_PTR pFilename )
 
 DARKSDK void CloseFile( int f )
 {
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 			DB_CloseFile(f);
@@ -1585,7 +1629,7 @@ DARKSDK int ReadByte( int f )
 {
 	int iResult=0;
 	DWORD bytes;
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -1610,7 +1654,7 @@ DARKSDK int ReadWord( int f )
 {
 	int iResult=0;
 	DWORD bytes;
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -1635,7 +1679,7 @@ DARKSDK int ReadLong( int f )
 {
 	int iResult=0;
 	DWORD bytes;
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -1660,7 +1704,7 @@ DARKSDK DWORD ReadFloat( int f )
 {
 	float fResult=0.0f;
 	DWORD bytes;
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -1697,7 +1741,7 @@ DARKSDK DWORD_PTR ReadString( int f, DWORD_PTR pDestStr )
 
     LPSTR pReturnString=0;
 
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -1784,7 +1828,8 @@ DARKSDK void MakePathToThisFolder(char* thepathiwant)
 {
 	// get directory desired
 	char file[_MAX_PATH];
-	strcpy(file, thepathiwant);
+	if (!TryCopyPath(file, sizeof(file), thepathiwant))
+		return;
 
 	// Get path from filename (upto 8 nests)
 	char filepath[8][256];
@@ -1847,7 +1892,7 @@ DARKSDK void ReadFileBlock( int f, DWORD_PTR pFilename )
 		return;
 	}
 
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -1858,16 +1903,15 @@ DARKSDK void ReadFileBlock( int f, DWORD_PTR pFilename )
 			getcwd(olddir, 256);
 
 			// If directory doesn't exist, create one
-			char DirString[256];
-			strcpy(DirString, FilenameString);
-
-			// mike - 020206 - addition for vs8
-			int n = 0;
-			//for(int n=strlen(DirString)-1; n>0 ; n--)
-			for(n=static_cast<int>(strlen(DirString))-1; n>0 ; n--)
-				if(DirString[n]=='\\') break;
-			DirString[n+1]=0;
-			MakePathToThisFolder(DirString);
+			char DirString[_MAX_PATH];
+			if (TryCopyPath(DirString, sizeof(DirString), FilenameString))
+			{
+				int n = static_cast<int>(strlen(DirString)) - 1;
+				for (; n > 0; n--)
+					if (DirString[n] == '\\') break;
+				DirString[n + 1] = 0;
+				MakePathToThisFolder(DirString);
+			}
 
 			// Create file (nicely into dir if created earlier)
 			ReadFileBlockCore(FilenameString, f);
@@ -1885,7 +1929,7 @@ DARKSDK void ReadFileBlock( int f, DWORD_PTR pFilename )
 DARKSDK void SkipBytes( int f, int iSkipValue )
 {
 	DWORD bytes;
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -1916,7 +1960,7 @@ DARKSDK void ReadDirBlock( int f, DWORD_PTR pFilename )
 		return;
 	}
 
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -1929,9 +1973,17 @@ DARKSDK void ReadDirBlock( int f, DWORD_PTR pFilename )
 
 			// If directory doesn't exist, create one
 			char pNewDir[_MAX_PATH];
-			strcpy(pNewDir, DirString);
-			size_t dwLength=strlen(pNewDir);
-			if(pNewDir[dwLength-1]!='\\') { pNewDir[dwLength]='\\'; pNewDir[dwLength+1]=0; } 
+			if (!TryCopyPath(pNewDir, sizeof(pNewDir), DirString))
+			{
+				RunTimeWarning(RUNTIMEERROR_PATHCANNOTBEFOUND);
+				return;
+			}
+			size_t dwLength = strlen(pNewDir);
+			if (dwLength > 0 && pNewDir[dwLength - 1] != '\\' && dwLength + 1 < sizeof(pNewDir))
+			{
+				pNewDir[dwLength] = '\\';
+				pNewDir[dwLength + 1] = 0;
+			}
 			MakePathToThisFolder(pNewDir);
 			chdir(pNewDir);
 
@@ -1989,7 +2041,7 @@ DARKSDK void ReadDirBlock( int f, DWORD_PTR pFilename )
 DARKSDK void WriteByte( int f, int iValue )
 {
 	DWORD bytes;
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -2008,7 +2060,7 @@ DARKSDK void WriteByte( int f, int iValue )
 DARKSDK void WriteWord( int f, int iValue )
 {
 	DWORD bytes;
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -2027,7 +2079,7 @@ DARKSDK void WriteWord( int f, int iValue )
 DARKSDK void WriteLong( int f, int iValue )
 {
 	DWORD bytes;
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=nullptr)
 		{
@@ -2046,7 +2098,7 @@ DARKSDK void WriteLong( int f, int iValue )
 DARKSDK void WriteFloat( int f, float fValue )
 {
 	DWORD bytes;
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -2078,7 +2130,7 @@ DARKSDK void WriteString( int f, DWORD_PTR pString )
 	carriage[2]=0;
 
 	DWORD bytes;
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -2111,7 +2163,7 @@ DARKSDK void WriteString( int f, DWORD_PTR pString )
 DARKSDK void WriteFileBlockCore( char* FilenameString, int f, int mode )
 {
 	DWORD bytes;
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -2182,57 +2234,55 @@ DARKSDK void WriteFileBlock( int f, DWORD_PTR pFilename, int iFlag )
 DARKSDK void WriteDirContents(int f, char* newdir, bool bMode, DWORD* pCount, char* relativedir)
 {
 	// Remember current dir
-	char olddir[256];
-	getcwd(olddir,256);
+	char olddir[_MAX_PATH] = {};
+	if (!getcwd(olddir, sizeof(olddir)))
+		return;
 
 	// Switch to new dir
-	chdir(newdir);
+	if (!newdir || chdir(newdir) != 0)
+		return;
 
 	// Go through dir and write out all files
-	int res=-1;
-	struct _finddata_t localdata;
+	struct _finddata_t localdata{};
 	intptr_t hLocalFile = _findfirst("*.*", &localdata);
-	if(strcmp(localdata.name,".")==0) res=_findnext(hLocalFile, &localdata);
-	if(strcmp(localdata.name,"..")==0) res=_findnext(hLocalFile, &localdata);
-	while(res!=-1L)
+	if (hLocalFile == -1)
 	{
-		if(FGetActualTypeValue(localdata.attrib)==1)
+		chdir(olddir);
+		return;
+	}
+
+	int res = 0;
+	while (res != -1)
+	{
+		if (strcmp(localdata.name, ".") != 0 && strcmp(localdata.name, "..") != 0)
 		{
-			char thisrelativedir[256];
-			strcpy(thisrelativedir, relativedir);
-			strcat(thisrelativedir, localdata.name);
-			strcat(thisrelativedir, "\\");
-			WriteDirContents(f, localdata.name, bMode, pCount, thisrelativedir);
-		}
-		else
-		{
-			if(bMode)
+			std::string relPath = relativedir ? relativedir : "";
+			relPath += localdata.name;
+
+			if (FGetActualTypeValue(localdata.attrib) == 1)
 			{
-				// Get size of filename
-				DWORD bytes;
-				char string[256];
-				strcpy(string, relativedir);
-				strcat(string, localdata.name);
-				DWORD stringlength=static_cast<DWORD>(strlen(string)+1);
+				relPath += "\\";
+				WriteDirContents(f, localdata.name, bMode, pCount, relPath.data());
+			}
+			else if (bMode)
+			{
+				DWORD bytes = 0;
+				DWORD stringlength = static_cast<DWORD>(relPath.size() + 1);
 
-				// Write size of filename first
-				if(WriteFile(File[f], &stringlength, sizeof(stringlength), &bytes, NULL)==0)
+				if (WriteFile(File[f], &stringlength, sizeof(stringlength), &bytes, NULL) == 0)
 					RunTimeWarning(RUNTIMEERROR_CANNOTWRITETOFILE);
 
-				// Write filename string second
-				if(WriteFile(File[f], string, stringlength, &bytes, NULL)==0)
+				if (WriteFile(File[f], relPath.c_str(), stringlength, &bytes, NULL) == 0)
 					RunTimeWarning(RUNTIMEERROR_CANNOTWRITETOFILE);
 
-				// Write actual fileblock
 				WriteFileBlockCore(localdata.name, f, 0);
 			}
-			else
+			else if (pCount)
 			{
-				int inc = *(pCount);
-				*(pCount)=inc+1;
+				(*pCount)++;
 			}
 		}
-		res=_findnext(hLocalFile, &localdata);
+		res = _findnext(hLocalFile, &localdata);
 	}
 	_findclose(hLocalFile);
 
@@ -2248,7 +2298,7 @@ DARKSDK void WriteDirBlock( int f, DWORD_PTR pFilename )
 		return;
 	}
 
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -2283,7 +2333,7 @@ DARKSDK void ReadMemblock( int f, int mbi )
 	if ( !g_MEM_Make )
 		return;
 
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -2323,7 +2373,7 @@ DARKSDK void MakeMemblockFromFile( int mbi, int f )
 	if ( !g_MEM_Make )
 		return;
 
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -2366,7 +2416,7 @@ DARKSDK void MakeFileFromMemblock( int f, int mbi )
 	if ( !g_MEM_GetPtr || !g_MEM_GetSize )
 		return;
 
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -2402,7 +2452,7 @@ DARKSDK void WriteMemblock( int f, int mbi )
 	if ( !g_MEM_GetPtr || !g_MEM_GetSize )
 		return;
 
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 		{
@@ -2526,7 +2576,7 @@ DARKSDK int PathExist( DWORD_PTR pFilename )
 
 DARKSDK int FileOpen( int f )
 {
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(File[f]!=NULL)
 			return 1;
@@ -2541,7 +2591,7 @@ DARKSDK int FileOpen( int f )
 
 DARKSDK int FileEnd( int f )
 {
-	if(f>=1 && f<=MAX_FILES)
+	if(f>=1 && f<MAX_FILES)
 	{
 		if(FileEOF[f]==TRUE)
 			return 1;

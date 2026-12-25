@@ -9,6 +9,21 @@
 #include "CommonC.h"
 #include <cstdint>
 
+namespace
+{
+	inline bool IsD3D9ExDevice ( IDirect3DDevice9* pDevice )
+	{
+		if ( !pDevice ) return false;
+		IDirect3DDevice9Ex* pEx = NULL;
+		if ( SUCCEEDED ( pDevice->QueryInterface ( __uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&pEx) ) ) && pEx )
+		{
+			pEx->Release ( );
+			return true;
+		}
+		return false;
+	}
+}
+
 // hacked in for now to get to see shadow mapping
 #include "ShadowMapping\cShadowMaps.h"
 extern CascadedShadowsManager g_CascadedShadow;
@@ -6834,10 +6849,11 @@ void CObjectManager::DeleteStencilEffect ( sObject* pObject )
 
 void CObjectManager::DoPrepareFillRender ( DWORD dwFillColor )
 {
+	const bool bIsEx = IsD3D9ExDevice ( m_pD3D );
 	// create filler initailly
 	if(m_pSquareVB==NULL)
 	{
-		m_pD3D->CreateVertexBuffer ( 4 * sizeof ( SHADOWVERTEX ), D3DUSAGE_WRITEONLY, D3DFVF_SHADOWVERTEX, D3DPOOL_MANAGED, &m_pSquareVB, NULL );
+		m_pD3D->CreateVertexBuffer ( 4 * sizeof ( SHADOWVERTEX ), D3DUSAGE_WRITEONLY | ( bIsEx ? D3DUSAGE_DYNAMIC : 0 ), D3DFVF_SHADOWVERTEX, bIsEx ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED, &m_pSquareVB, NULL );
    	}
 	if(m_pSquareVB)
 	{
@@ -6845,16 +6861,18 @@ void CObjectManager::DoPrepareFillRender ( DWORD dwFillColor )
 		float			sx = 5000.0f;
 		float			sy = 5000.0f;
 
-		m_pSquareVB->Lock ( 0, 0, ( VOID** ) &v, 0 );
-		v [ 0 ].p = D3DXVECTOR4 (  0, sy, 0.0f, 1.0f );
-		v [ 1 ].p = D3DXVECTOR4 (  0,  0, 0.0f, 1.0f );
-		v [ 2 ].p = D3DXVECTOR4 ( sx, sy, 0.0f, 1.0f );
-		v [ 3 ].p = D3DXVECTOR4 ( sx,  0, 0.0f, 1.0f );
-		v [ 0 ].color = dwFillColor;
-		v [ 1 ].color = dwFillColor;
-		v [ 2 ].color = dwFillColor;
-		v [ 3 ].color = dwFillColor;			
-		m_pSquareVB->Unlock ( );
+		if ( SUCCEEDED ( m_pSquareVB->Lock ( 0, 0, ( VOID** ) &v, bIsEx ? D3DLOCK_DISCARD : 0 ) ) && v )
+		{
+			v [ 0 ].p = D3DXVECTOR4 (  0, sy, 0.0f, 1.0f );
+			v [ 1 ].p = D3DXVECTOR4 (  0,  0, 0.0f, 1.0f );
+			v [ 2 ].p = D3DXVECTOR4 ( sx, sy, 0.0f, 1.0f );
+			v [ 3 ].p = D3DXVECTOR4 ( sx,  0, 0.0f, 1.0f );
+			v [ 0 ].color = dwFillColor;
+			v [ 1 ].color = dwFillColor;
+			v [ 2 ].color = dwFillColor;
+			v [ 3 ].color = dwFillColor;			
+			m_pSquareVB->Unlock ( );
+		}
 	}
 }
 

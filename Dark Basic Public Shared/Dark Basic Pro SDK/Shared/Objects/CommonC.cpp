@@ -314,7 +314,10 @@ DARKSDK_DLL void ConstructorD3D ( HINSTANCE hSetup, HINSTANCE hImage, HINSTANCE 
 	g_dwStampBufferFVFSize = sizeof ( BOUNDBOXVERTEX ); 
 	if(g_pStampBufferVBRef==NULL)
 	{
-		m_pD3D->CreateVertexBuffer ( 12 * 3 * g_dwStampBufferFVFSize, D3DUSAGE_WRITEONLY, D3DFVF_BOUNDBOXVERTEX, D3DPOOL_MANAGED, &g_pStampBufferVBRef, NULL );
+		IDirect3DDevice9Ex* pEx = NULL;
+		const bool bIsEx = m_pD3D && SUCCEEDED ( m_pD3D->QueryInterface ( __uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&pEx) ) ) && pEx;
+		if ( pEx ) pEx->Release ( );
+		m_pD3D->CreateVertexBuffer ( 12 * 3 * g_dwStampBufferFVFSize, D3DUSAGE_WRITEONLY, D3DFVF_BOUNDBOXVERTEX, bIsEx ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED, &g_pStampBufferVBRef, NULL );
    	}
 	if(g_pStampBufferVBRef)
 	{

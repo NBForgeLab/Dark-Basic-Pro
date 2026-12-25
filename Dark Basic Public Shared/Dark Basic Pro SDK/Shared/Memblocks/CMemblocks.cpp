@@ -9,6 +9,8 @@
 
 #include <windows.h>
 #include <cstdint>
+#include <limits>
+#include <new>
 #include ".\..\error\cerror.h"
 #include ".\..\core\globstruct.h"
 #include ".\..\core\DBDLLArray.h"
@@ -557,6 +559,7 @@ DARKSDK void DeleteMemblock( int mbi )
 		{
 			delete[] gpMemblock[mbi];
 			gpMemblock[mbi] = nullptr;
+			gpMemblockSize[mbi] = 0;
 		}
 		else
 			RunTimeError(RUNTIMEERROR_MEMBLOCKNOTEXIST);
@@ -988,37 +991,99 @@ DARKSDK void CreateImageFromMemblock( int imageindex, int mbi )
 		RunTimeError(RUNTIMEERROR_IMAGEILLEGALNUMBER);	
 }
 
+static constexpr uint32_t kDBProArrayMagic = 0xDB574152u;
+
+static bool IsReadableArrayHeader(DWORD_PTR dwAllocation)
+{
+	if (!dwAllocation || dwAllocation <= HEADERSIZEINBYTES)
+		return false;
+	const void* pHeaderPtr = reinterpret_cast<const char*>(dwAllocation) - HEADERSIZEINBYTES;
+	MEMORY_BASIC_INFORMATION mbi{};
+	if (VirtualQuery(pHeaderPtr, &mbi, sizeof(mbi)) != sizeof(mbi))
+		return false;
+	if (mbi.State != MEM_COMMIT || (mbi.Protect != PAGE_READWRITE && mbi.Protect != PAGE_WRITECOPY))
+		return false;
+	const uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+	if (reinterpret_cast<uintptr_t>(pHeaderPtr) + HEADERSIZEINBYTES > regionEnd)
+		return false;
+	const uint32_t* pHeader = reinterpret_cast<const uint32_t*>(pHeaderPtr);
+	return pHeader[9] == kDBProArrayMagic;
+}
+
+static bool UdtArrayContainsPointerFields(DWORD dwTypeValue)
+{
+	if (dwTypeValue == 2)
+		return true;
+	if (dwTypeValue < 9)
+		return false;
+
+	HMODULE hCore = GetModuleHandleA("DBProCore.dll");
+	if (!hCore || !g_pCreateDeleteStringFunction)
+		return false;
+
+	using PFN_GetTypePattern = DWORD_PTR (*)(DWORD_PTR, DWORD_PTR, DWORD);
+	auto pGetTypePattern = reinterpret_cast<PFN_GetTypePattern>(
+		GetProcAddress(hCore, "?GetTypePattern$@@YA_K_K0K@Z"));
+	if (!pGetTypePattern)
+		return false;
+
+	DWORD_PTR patternPtr = pGetTypePattern(0, 0, dwTypeValue);
+	bool hasPointer = false;
+	if (patternPtr)
+	{
+		const char* pattern = reinterpret_cast<const char*>(patternPtr);
+		for (const char* cur = pattern; *cur; ++cur)
+		{
+			if (*cur == 'S' || *cur == 's')
+			{
+				hasPointer = true;
+				break;
+			}
+		}
+		g_pCreateDeleteStringFunction(&patternPtr, 0);
+	}
+	return hasPointer;
+}
+
 DARKSDK void CreateMemblockFromArray( int mbi, DWORD_PTR dwAllocation )
 {
 	if(mbi>=1 && mbi<=257)
 	{
 		// If no array, leave now
-		if ( dwAllocation )
+		if ( dwAllocation && IsReadableArrayHeader(dwAllocation) )
 		{
-			// leeadd - 140104 - create a memblock from entire contents of an array
-
 			// Direct x64 array layout: the handle points at element zero and the
 			// 56-byte header sits immediately before it, so the element data needs
 			// no reference-table or flag-block skip.
-			LPSTR pArrayPtr = ((LPSTR)dwAllocation)-HEADERSIZEINBYTES;
-			DWORD* pHeader	= (DWORD*)(pArrayPtr);
-			DWORD dwSizeOfArray = pHeader[10];
-			DWORD dwSizeOfOneDataItem = pHeader[11];
+			const char* pArrayPtr = reinterpret_cast<const char*>(dwAllocation) - HEADERSIZEINBYTES;
+			const uint32_t* pHeader = reinterpret_cast<const uint32_t*>(pArrayPtr);
+			const uint32_t dwSizeOfArray = pHeader[10];
+			const uint32_t dwSizeOfOneDataItem = pHeader[11];
 			if(dwSizeOfArray>0)
 			{
-				LPSTR pData = (LPSTR)dwAllocation;
-				size_t dwDataSizeInBytes = static_cast<size_t>(dwSizeOfArray) * dwSizeOfOneDataItem;
-
-				// create memblock
-				gpMemblockSize[mbi] = static_cast<DWORD>(dwDataSizeInBytes);
-				//gpMemblock[mbi]=(char*)GlobalAlloc(GMEM_FIXED | GMEM_ZEROINIT, gpMemblockSize[mbi]);
-				gpMemblock[mbi]=(char*)new char[gpMemblockSize[mbi]];
-				memset ( gpMemblock[mbi], 0, gpMemblockSize[mbi] );
-				if(gpMemblock[mbi])
+				if (dwSizeOfOneDataItem == 0 ||
+					dwSizeOfArray > ((std::numeric_limits<DWORD>::max)() / dwSizeOfOneDataItem))
 				{
-					// copy data to memblock
-					char* pMem = gpMemblock[mbi];
+					RunTimeError(RUNTIMEERROR_MEMBLOCKSIZEINVALID);
+					return;
+				}
+				const char* pData = reinterpret_cast<const char*>(dwAllocation);
+				const size_t dwDataSizeInBytes = static_cast<size_t>(dwSizeOfArray) * dwSizeOfOneDataItem;
+
+				// Free any pre-existing memblock in this slot to avoid leaking it.
+				if (gpMemblock[mbi])
+				{
+					delete[] gpMemblock[mbi];
+					gpMemblock[mbi] = nullptr;
+					gpMemblockSize[mbi] = 0;
+				}
+
+				char* pMem = new (std::nothrow) char[dwDataSizeInBytes]();
+				if (pMem)
+				{
 					memcpy(pMem, pData, dwDataSizeInBytes);
+					gpMemblock[mbi] = pMem;
+					gpMemblockSize[mbi] = static_cast<DWORD>(dwDataSizeInBytes);
 				}
 				else
 					RunTimeError(RUNTIMEERROR_MEMBLOCKCREATIONFAILED);
@@ -1038,28 +1103,46 @@ DARKSDK void CreateArrayFromMemblock( DWORD_PTR dwAllocation, int mbi )
 	if(mbi>=1 && mbi<=257)
 	{
 		// If no array, leave now
-		if ( dwAllocation )
+		if ( dwAllocation && IsReadableArrayHeader(dwAllocation) )
 		{
 			// Direct x64 array layout: the handle points at element zero and the
 			// 56-byte header sits immediately before it, so the element data needs
 			// no reference-table or flag-block skip.
-			LPSTR pArrayPtr = ((LPSTR)dwAllocation)-HEADERSIZEINBYTES;
-			DWORD* pHeader	= (DWORD*)(pArrayPtr);
-			DWORD dwSizeOfArray = pHeader[10];
-			DWORD dwSizeOfOneDataItem = pHeader[11];
+			const char* pArrayPtr = reinterpret_cast<const char*>(dwAllocation) - HEADERSIZEINBYTES;
+			const uint32_t* pHeader = reinterpret_cast<const uint32_t*>(pArrayPtr);
+			const uint32_t dwSizeOfArray = pHeader[10];
+			const uint32_t dwSizeOfOneDataItem = pHeader[11];
+			const uint32_t dwTypeValue = pHeader[12];
 			if(dwSizeOfArray>0)
 			{
-				LPSTR pData = (LPSTR)dwAllocation;
-				size_t dwDataSizeInBytes = static_cast<size_t>(dwSizeOfArray) * dwSizeOfOneDataItem;
-
-				// memblock to array
-				if(gpMemblock[mbi])
+				if (dwSizeOfOneDataItem == 0 ||
+					dwSizeOfArray > ((std::numeric_limits<DWORD>::max)() / dwSizeOfOneDataItem))
 				{
-					// copy memblock data to array data
-					char* pMem = gpMemblock[mbi];
-					size_t copySize = (dwDataSizeInBytes < gpMemblockSize[mbi]) ? dwDataSizeInBytes : gpMemblockSize[mbi];
-					memcpy(pData, pMem, copySize);
+					RunTimeError(RUNTIMEERROR_MEMBLOCKSIZEINVALID);
+					return;
 				}
+
+				if (UdtArrayContainsPointerFields(dwTypeValue))
+				{
+					RunTimeError(RUNTIMEERROR_ARRAYTYPEINVALID);
+					return;
+				}
+
+				if (!gpMemblock[mbi])
+				{
+					RunTimeError(RUNTIMEERROR_MEMBLOCKNOTEXIST);
+					return;
+				}
+
+				const size_t dwDataSizeInBytes = static_cast<size_t>(dwSizeOfArray) * dwSizeOfOneDataItem;
+				if (static_cast<size_t>(gpMemblockSize[mbi]) != dwDataSizeInBytes)
+				{
+					RunTimeError(RUNTIMEERROR_MEMBLOCKSIZEINVALID);
+					return;
+				}
+
+				char* pData = reinterpret_cast<char*>(dwAllocation);
+				memcpy(pData, gpMemblock[mbi], dwDataSizeInBytes);
 			}
 			else
 				RunTimeError(RUNTIMEERROR_ARRAYEMPTY);	

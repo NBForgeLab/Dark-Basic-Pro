@@ -13,6 +13,11 @@
 #include <tchar.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <climits>
+#include <utility>
 #include <commctrl.h>
 #include <assert.h>
 #pragma warning( push, 3 )
@@ -101,11 +106,20 @@ DARKSDK void PassCoreData( LPVOID pGlobPtr )
 {
 	// Held in Core, used here..
 	g_pGlob = (GlobStruct*)pGlobPtr;
+	if (!g_pGlob)
+	{
+		g_pCreateDeleteStringFunction = nullptr;
+		g_GFX_GetDirect3DDevice = nullptr;
+		m_pD3D = nullptr;
+		return;
+	}
 	g_pCreateDeleteStringFunction = g_pGlob->CreateDeleteString;
 
 	// setup function pointers
-	g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
-	if(g_GFX_GetDirect3DDevice) m_pD3D = g_GFX_GetDirect3DDevice ( ); else m_pD3D=NULL;
+	g_GFX_GetDirect3DDevice = g_pGlob->g_GFX
+		? ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" )
+		: nullptr;
+	if(g_GFX_GetDirect3DDevice) m_pD3D = g_GFX_GetDirect3DDevice ( ); else m_pD3D=nullptr;
 }
 
 DARKSDK void RefreshD3D ( int iMode )
@@ -147,68 +161,161 @@ DARKSDK bool CallExist(HINSTANCE hDLLModule, char* DecoratedName)
 		return false;
 }
 
-extern "C" DWORD_PTR __cdecl asm_dynamic_call(void* func, const DWORD* args, int argc)
+namespace {
+
+enum class DynArgKind : uint8_t { IntPtr = 0, Float32 = 1, Float64 = 2 };
+
+template <DynArgKind K>
+struct DynArgType { using type = uintptr_t; };
+
+template <>
+struct DynArgType<DynArgKind::Float32> { using type = float; };
+
+template <>
+struct DynArgType<DynArgKind::Float64> { using type = double; };
+
+template <DynArgKind K>
+typename DynArgType<K>::type UnpackDynArg(uintptr_t raw) noexcept
 {
-	if (!func) return 0;
-	typedef DWORD_PTR (*fn0)();
-	typedef DWORD_PTR (*fn1)(DWORD_PTR);
-	typedef DWORD_PTR (*fn2)(DWORD_PTR, DWORD_PTR);
-	typedef DWORD_PTR (*fn3)(DWORD_PTR, DWORD_PTR, DWORD_PTR);
-	typedef DWORD_PTR (*fn4)(DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR);
-	typedef DWORD_PTR (*fn5)(DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR);
-	typedef DWORD_PTR (*fn6)(DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR);
-	typedef DWORD_PTR (*fn7)(DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR);
-	typedef DWORD_PTR (*fn8)(DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR, DWORD_PTR);
-
-	DWORD_PTR a[8] = {0};
-	for (int i = 0; i < argc && i < 8; ++i)
+	if constexpr (K == DynArgKind::Float32)
 	{
-		if (args) a[i] = (DWORD_PTR)args[i];
+		float val = 0.0f;
+		const uint32_t bits = static_cast<uint32_t>(raw);
+		memcpy(&val, &bits, sizeof(val));
+		return val;
 	}
-
-	DWORD_PTR res = 0;
-	switch (argc)
+	else if constexpr (K == DynArgKind::Float64)
 	{
-		case 0: res = ((fn0)func)(); break;
-		case 1: res = ((fn1)func)(a[0]); break;
-		case 2: res = ((fn2)func)(a[0], a[1]); break;
-		case 3: res = ((fn3)func)(a[0], a[1], a[2]); break;
-		case 4: res = ((fn4)func)(a[0], a[1], a[2], a[3]); break;
-		case 5: res = ((fn5)func)(a[0], a[1], a[2], a[3], a[4]); break;
-		case 6: res = ((fn6)func)(a[0], a[1], a[2], a[3], a[4], a[5]); break;
-		case 7: res = ((fn7)func)(a[0], a[1], a[2], a[3], a[4], a[5], a[6]); break;
-		default:
-			if (argc >= 8) res = ((fn8)func)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
-			else res = ((fn0)func)();
-			break;
+		double val = 0.0;
+		const uint64_t bits = static_cast<uint64_t>(raw);
+		memcpy(&val, &bits, sizeof(val));
+		return val;
 	}
-	return res;
+	else
+	{
+		return raw;
+	}
 }
 
-DARKSDK bool Call(HINSTANCE hDLLModule, char* DecoratedName, DWORD* pDataAddress, int paramnum, DWORD_PTR* ReturnData)
+template <DynArgKind K0, DynArgKind K1, DynArgKind K2, DynArgKind K3>
+DWORD_PTR InvokeDynTyped(void* func, const uintptr_t* a, int argc)
 {
-	FARPROC fpAddress = (FARPROC)GetProcAddress(hDLLModule, DecoratedName);
-	if(!fpAddress) return false;
+	using T0 = typename DynArgType<K0>::type;
+	using T1 = typename DynArgType<K1>::type;
+	using T2 = typename DynArgType<K2>::type;
+	using T3 = typename DynArgType<K3>::type;
+	using U = uintptr_t;
 
-	DWORD_PTR res = asm_dynamic_call((void*)fpAddress, pDataAddress, paramnum);
+	switch (argc)
+	{
+		case 0:  return reinterpret_cast<DWORD_PTR (*)()>(func)();
+		case 1:  return reinterpret_cast<DWORD_PTR (*)(T0)>(func)(UnpackDynArg<K0>(a[0]));
+		case 2:  return reinterpret_cast<DWORD_PTR (*)(T0,T1)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]));
+		case 3:  return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]));
+		case 4:  return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]));
+		case 5:  return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3,U)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]), a[4]);
+		case 6:  return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3,U,U)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]), a[4], a[5]);
+		case 7:  return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3,U,U,U)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]), a[4], a[5], a[6]);
+		case 8:  return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3,U,U,U,U)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]), a[4], a[5], a[6], a[7]);
+		case 9:  return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3,U,U,U,U,U)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]), a[4], a[5], a[6], a[7], a[8]);
+		case 10: return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3,U,U,U,U,U,U)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]), a[4], a[5], a[6], a[7], a[8], a[9]);
+		case 11: return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3,U,U,U,U,U,U,U)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]), a[4], a[5], a[6], a[7], a[8], a[9], a[10]);
+		case 12: return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3,U,U,U,U,U,U,U,U)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]), a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11]);
+		case 13: return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3,U,U,U,U,U,U,U,U,U)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]), a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12]);
+		case 14: return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3,U,U,U,U,U,U,U,U,U,U)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]), a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13]);
+		case 15: return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3,U,U,U,U,U,U,U,U,U,U,U)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]), a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14]);
+		case 16: return reinterpret_cast<DWORD_PTR (*)(T0,T1,T2,T3,U,U,U,U,U,U,U,U,U,U,U,U)>(func)(UnpackDynArg<K0>(a[0]), UnpackDynArg<K1>(a[1]), UnpackDynArg<K2>(a[2]), UnpackDynArg<K3>(a[3]), a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
+		default: return 0;
+	}
+}
 
-	if(ReturnData)
+using DynDispatchFn = DWORD_PTR (*)(void*, const uintptr_t*, int);
+
+template <size_t Index>
+constexpr DynDispatchFn MakeDynDispatchEntry() noexcept
+{
+	constexpr DynArgKind k0 = static_cast<DynArgKind>(Index % 3);
+	constexpr DynArgKind k1 = static_cast<DynArgKind>((Index / 3) % 3);
+	constexpr DynArgKind k2 = static_cast<DynArgKind>((Index / 9) % 3);
+	constexpr DynArgKind k3 = static_cast<DynArgKind>((Index / 27) % 3);
+	return &InvokeDynTyped<k0, k1, k2, k3>;
+}
+
+template <size_t... Is>
+constexpr auto BuildDynDispatchTable(std::index_sequence<Is...>) noexcept
+{
+	return std::array<DynDispatchFn, sizeof...(Is)>{ MakeDynDispatchEntry<Is>()... };
+}
+
+constexpr auto kDynDispatchTable = BuildDynDispatchTable(std::make_index_sequence<81>{});
+
+constexpr uint8_t SlotKind(uint32_t floatMask, uint32_t doubleMask, uint32_t bit) noexcept
+{
+	if (doubleMask & (1u << bit)) return static_cast<uint8_t>(DynArgKind::Float64);
+	if (floatMask & (1u << bit)) return static_cast<uint8_t>(DynArgKind::Float32);
+	return static_cast<uint8_t>(DynArgKind::IntPtr);
+}
+
+} // namespace
+
+extern "C" DARKSDK DWORD_PTR __cdecl asm_dynamic_call_typed(void* func, const uintptr_t* args, int argc, uint32_t floatMask, uint32_t doubleMask)
+{
+	if (!func || argc < 0 || argc > 16 || (argc > 0 && !args))
+		return 0;
+
+	uintptr_t a[16] = {};
+	for (int i = 0; i < argc; ++i)
+		a[i] = args[i];
+
+	const size_t k0 = SlotKind(floatMask, doubleMask, 0);
+	const size_t k1 = SlotKind(floatMask, doubleMask, 1);
+	const size_t k2 = SlotKind(floatMask, doubleMask, 2);
+	const size_t k3 = SlotKind(floatMask, doubleMask, 3);
+	const size_t tableIdx = k0 + k1 * 3 + k2 * 9 + k3 * 27;
+	return kDynDispatchTable[tableIdx](func, a, argc);
+}
+
+extern "C" DARKSDK DWORD_PTR __cdecl asm_dynamic_call(void* func, const uintptr_t* args, int argc)
+{
+	return asm_dynamic_call_typed(func, args, argc, 0u, 0u);
+}
+
+DARKSDK bool Call64(HINSTANCE hModule, char* DecoratedName, const uintptr_t* pDataAddress, int paramnum, DWORD_PTR* ReturnData)
+{
+	if (!hModule || !DecoratedName || paramnum < 0 || paramnum > 16 || (paramnum > 0 && !pDataAddress))
+		return false;
+
+	FARPROC fpAddress = GetProcAddress(hModule, DecoratedName);
+	if (!fpAddress)
+		return false;
+
+	DWORD_PTR res = asm_dynamic_call(reinterpret_cast<void*>(fpAddress), pDataAddress, paramnum);
+	if (ReturnData)
 		*ReturnData = res;
-
 	return true;
 }
 
-DARKSDK DWORD_PTR CallDLL_Param( int dllid, LPSTR pDLLFunction, int paramnum, DWORD* pDataAddress )
+DARKSDK bool Call(HINSTANCE hModule, char* DecoratedName, DWORD* pDataAddress, int paramnum, DWORD_PTR* ReturnData)
+{
+	if (paramnum < 0 || paramnum > 16 || (paramnum > 0 && !pDataAddress))
+		return false;
+
+	uintptr_t args64[16] = {};
+	for (int i = 0; i < paramnum; ++i)
+		args64[i] = static_cast<uintptr_t>(pDataAddress[i]);
+
+	return Call64(hModule, DecoratedName, args64, paramnum, ReturnData);
+}
+
+DARKSDK DWORD_PTR CallDLL_Param64( int dllid, LPSTR pDLLFunction, int paramnum, const uintptr_t* pDataAddress )
 {
 	DWORD_PTR ReturnData=0;
 	if(dllid>=1 && dllid<=255)
 	{
 		if(hDLLModule[dllid])
 		{
-			// Call DLL-Function (CALL DLL)
-			if(!Call(hDLLModule[dllid], pDLLFunction, pDataAddress, paramnum, &ReturnData))
+			if(!Call64(hDLLModule[dllid], pDLLFunction, pDataAddress, paramnum, &ReturnData))
 			{
-				// Fail
 				RunTimeError(RUNTIMEERROR_SYSDLLCALLFAILED);
 			}
 		}
@@ -219,6 +326,19 @@ DARKSDK DWORD_PTR CallDLL_Param( int dllid, LPSTR pDLLFunction, int paramnum, DW
 		RunTimeError(RUNTIMEERROR_SYSDLLINDEXINVALID);
 
 	return ReturnData;
+}
+
+DARKSDK DWORD_PTR CallDLL_Param( int dllid, LPSTR pDLLFunction, int paramnum, DWORD* pDataAddress )
+{
+	if (paramnum < 0 || paramnum > 16 || (paramnum > 0 && !pDataAddress))
+	{
+		RunTimeError(RUNTIMEERROR_SYSDLLCALLFAILED);
+		return 0;
+	}
+	uintptr_t args64[16] = {};
+	for (int i = 0; i < paramnum; ++i)
+		args64[i] = static_cast<uintptr_t>(pDataAddress[i]);
+	return CallDLL_Param64(dllid, pDLLFunction, paramnum, args64);
 }
 
 //
@@ -781,6 +901,78 @@ DARKSDK void _CallDLLX( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR pDataPtr, D
 {
 	CallDLLX( dllid, pDLLFunction, pDataPtr, dwNumberOfDWORDS );
 }
+
+DARKSDK DWORD_PTR CallDLL64( int dllid, DWORD_PTR pDLLFunction )
+{
+	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, 0, nullptr );
+}
+DARKSDK DWORD_PTR CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1 )
+{
+	const uintptr_t Data[1] = { P1 };
+	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, 1, Data );
+}
+DARKSDK DWORD_PTR CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2 )
+{
+	const uintptr_t Data[2] = { P1, P2 };
+	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, 2, Data );
+}
+DARKSDK DWORD_PTR CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3 )
+{
+	const uintptr_t Data[3] = { P1, P2, P3 };
+	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, 3, Data );
+}
+DARKSDK DWORD_PTR CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4 )
+{
+	const uintptr_t Data[4] = { P1, P2, P3, P4 };
+	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, 4, Data );
+}
+DARKSDK DWORD_PTR CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4,DWORD_PTR P5 )
+{
+	const uintptr_t Data[5] = { P1, P2, P3, P4, P5 };
+	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, 5, Data );
+}
+DARKSDK DWORD_PTR CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4,DWORD_PTR P5,DWORD_PTR P6 )
+{
+	const uintptr_t Data[6] = { P1, P2, P3, P4, P5, P6 };
+	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, 6, Data );
+}
+DARKSDK DWORD_PTR CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4,DWORD_PTR P5,DWORD_PTR P6,DWORD_PTR P7 )
+{
+	const uintptr_t Data[7] = { P1, P2, P3, P4, P5, P6, P7 };
+	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, 7, Data );
+}
+DARKSDK DWORD_PTR CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4,DWORD_PTR P5,DWORD_PTR P6,DWORD_PTR P7,DWORD_PTR P8 )
+{
+	const uintptr_t Data[8] = { P1, P2, P3, P4, P5, P6, P7, P8 };
+	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, 8, Data );
+}
+DARKSDK DWORD_PTR CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4,DWORD_PTR P5,DWORD_PTR P6,DWORD_PTR P7,DWORD_PTR P8,DWORD_PTR P9 )
+{
+	const uintptr_t Data[9] = { P1, P2, P3, P4, P5, P6, P7, P8, P9 };
+	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, 9, Data );
+}
+DARKSDK DWORD_PTR CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4,DWORD_PTR P5,DWORD_PTR P6,DWORD_PTR P7,DWORD_PTR P8,DWORD_PTR P9,DWORD_PTR P10 )
+{
+	const uintptr_t Data[10] = { P1, P2, P3, P4, P5, P6, P7, P8, P9, P10 };
+	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, 10, Data );
+}
+DARKSDK DWORD_PTR CallDLLX64( int dllid, DWORD_PTR pDLLFunction, const uintptr_t* pDataPtr, DWORD dwNumberOfArgs )
+{
+	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, static_cast<int>(dwNumberOfArgs), pDataPtr );
+}
+
+DARKSDK void _CallDLL64( int dllid, DWORD_PTR pDLLFunction ) { CallDLL64( dllid, pDLLFunction ); }
+DARKSDK void _CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1 ) { CallDLL64( dllid, pDLLFunction, P1 ); }
+DARKSDK void _CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2 ) { CallDLL64( dllid, pDLLFunction, P1, P2 ); }
+DARKSDK void _CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3 ) { CallDLL64( dllid, pDLLFunction, P1, P2, P3 ); }
+DARKSDK void _CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4 ) { CallDLL64( dllid, pDLLFunction, P1, P2, P3, P4 ); }
+DARKSDK void _CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4,DWORD_PTR P5 ) { CallDLL64( dllid, pDLLFunction, P1, P2, P3, P4, P5 ); }
+DARKSDK void _CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4,DWORD_PTR P5,DWORD_PTR P6 ) { CallDLL64( dllid, pDLLFunction, P1, P2, P3, P4, P5, P6 ); }
+DARKSDK void _CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4,DWORD_PTR P5,DWORD_PTR P6,DWORD_PTR P7 ) { CallDLL64( dllid, pDLLFunction, P1, P2, P3, P4, P5, P6, P7 ); }
+DARKSDK void _CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4,DWORD_PTR P5,DWORD_PTR P6,DWORD_PTR P7,DWORD_PTR P8 ) { CallDLL64( dllid, pDLLFunction, P1, P2, P3, P4, P5, P6, P7, P8 ); }
+DARKSDK void _CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4,DWORD_PTR P5,DWORD_PTR P6,DWORD_PTR P7,DWORD_PTR P8,DWORD_PTR P9 ) { CallDLL64( dllid, pDLLFunction, P1, P2, P3, P4, P5, P6, P7, P8, P9 ); }
+DARKSDK void _CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWORD_PTR P2,DWORD_PTR P3,DWORD_PTR P4,DWORD_PTR P5,DWORD_PTR P6,DWORD_PTR P7,DWORD_PTR P8,DWORD_PTR P9,DWORD_PTR P10 ) { CallDLL64( dllid, pDLLFunction, P1, P2, P3, P4, P5, P6, P7, P8, P9, P10 ); }
+DARKSDK void _CallDLLX64( int dllid, DWORD_PTR pDLLFunction, const uintptr_t* pDataPtr, DWORD dwNumberOfArgs ) { CallDLLX64( dllid, pDLLFunction, pDataPtr, dwNumberOfArgs ); }
 
 //////////////////////////////////////////////////////////////////////////////////
 // DARK SDK SECTION //////////////////////////////////////////////////////////////

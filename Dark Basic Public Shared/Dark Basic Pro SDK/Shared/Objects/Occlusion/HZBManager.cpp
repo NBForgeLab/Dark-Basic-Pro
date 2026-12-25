@@ -35,6 +35,21 @@ struct VBoundPixel
 
 // Helper functions
 
+namespace
+{
+    inline bool IsD3D9ExDevice(IDirect3DDevice9* pDevice)
+    {
+        if (!pDevice) return false;
+        IDirect3DDevice9Ex* pEx = NULL;
+        if (SUCCEEDED(pDevice->QueryInterface(__uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&pEx))) && pEx)
+        {
+            pEx->Release();
+            return true;
+        }
+        return false;
+    }
+}
+
 void NormalizePlane(Plane& plane)
 {
     float mag;
@@ -909,7 +924,7 @@ void HZBManager::LoadMipmapEffect()
 
     // 
     hr = m_pDevice->CreateVertexBuffer(4 * sizeof( VPos ), D3DUSAGE_WRITEONLY,
-	    0, D3DPOOL_MANAGED, &m_pHizMipmapVertexBuffer, 0);
+	    0, IsD3D9ExDevice(m_pDevice) ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED, &m_pHizMipmapVertexBuffer, 0);
     assert(SUCCEEDED(hr));
 
     VPos vertices[] =

@@ -1,6 +1,21 @@
 #include "cNodeTree.h"
 #include "cFrustum.h"
 
+namespace
+{
+	inline bool IsD3D9ExDevice ( IDirect3DDevice9* pDevice )
+	{
+		if ( !pDevice ) return false;
+		IDirect3DDevice9Ex* pEx = NULL;
+		if ( SUCCEEDED ( pDevice->QueryInterface ( __uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&pEx) ) ) && pEx )
+		{
+			pEx->Release ( );
+			return true;
+		}
+		return false;
+	}
+}
+
 /*
 extern LPDIRECT3DDEVICE8		m_pD3D;
 
@@ -93,7 +108,7 @@ BOOL cNodeTreeMesh::Create ( ID3DXMesh*	pMeshData, LPDIRECT3DTEXTURE8* pTextures
 											m_Groups [ i ].NumPolygons * 3 * sizeof ( unsigned short ),
 											D3DUSAGE_WRITEONLY,
 											D3DFMT_INDEX16,
-											D3DPOOL_MANAGED, 
+											IsD3D9ExDevice ( m_pD3D ) ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED, 
 											&m_Groups [ i ].IndexBuffer
 									  );
 		}

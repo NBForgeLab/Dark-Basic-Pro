@@ -4,7 +4,10 @@
 //////////////////////////////////////////////////////////////////////////////////
 
 #define _CRT_SECURE_NO_WARNINGS
-#define _HAS_ITERATOR_DEBUGGING 0
+
+// NOTE: iterator debugging for this target is disabled target-wide in
+// CMakeLists.txt (matching this file's historical setting) so every TU in
+// DBProImageDebug.dll links with a consistent _ITERATOR_DEBUG_LEVEL.
 
 #include "cimagec.h"
 #include ".\..\error\cerror.h"
@@ -24,6 +27,18 @@ DBPRO_GLOBAL GlobStruct* g_pGlob = NULL;
 
 namespace
 {
+    inline bool IsD3D9ExDevice ( IDirect3DDevice9* pDevice )
+    {
+        if ( !pDevice ) return false;
+        IDirect3DDevice9Ex* pEx = NULL;
+        if ( SUCCEEDED ( pDevice->QueryInterface ( __uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&pEx) ) ) && pEx )
+        {
+            pEx->Release ( );
+            return true;
+        }
+        return false;
+    }
+
     typedef std::map<int, tagData*>		ImageList_t;
     typedef ImageList_t::iterator		ImagePtr;
 
@@ -523,7 +538,7 @@ DARKSDK LPDIRECT3DTEXTURE9 GetTextureCore ( char* szFilename, int iOneToOnePixel
 									   1,//one mipmap only for one-to-one pixels
 									   0,
 									   g_DefaultD3Dformat,
-									   D3DPOOL_MANAGED,
+									   IsD3D9ExDevice ( m_pD3D ) ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED,
 									   &pFakeTex );
 			lpTexture = pFakeTex;
 		}
@@ -535,7 +550,7 @@ DARKSDK LPDIRECT3DTEXTURE9 GetTextureCore ( char* szFilename, int iOneToOnePixel
 				LPDIRECT3DCUBETEXTURE9 pCubeTex = NULL;
 				HRESULT hRes = 0;
 				if ( g_iImageBlockMode==1 && pFileInMemoryData )
-					hRes = D3DXCreateCubeTextureFromFileInMemoryEx( m_pD3D, pFileInMemoryData, dwFileInMemorySize, info.Width, D3DX_DEFAULT, 0, D3DFMT_UNKNOWN, D3DPOOL_MANAGED, D3DX_DEFAULT, D3DX_DEFAULT, 0, NULL, NULL, &pCubeTex );
+					hRes = D3DXCreateCubeTextureFromFileInMemoryEx( m_pD3D, pFileInMemoryData, dwFileInMemorySize, info.Width, D3DX_DEFAULT, 0, D3DFMT_UNKNOWN, IsD3D9ExDevice ( m_pD3D ) ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED, D3DX_DEFAULT, D3DX_DEFAULT, 0, NULL, NULL, &pCubeTex );
 				else
 					hRes = D3DXCreateCubeTextureFromFileEx( m_pD3D, szFilename, info.Width, D3DX_DEFAULT, 0, D3DFMT_UNKNOWN, 
 					D3DPOOL_DEFAULT,//D3DPOOL_MANAGED, lee - 010314 - preserve SYS MEM!
@@ -583,7 +598,7 @@ DARKSDK LPDIRECT3DTEXTURE9 GetTextureCore ( char* szFilename, int iOneToOnePixel
 		D3DPOOL dwPoolType = D3DPOOL_DEFAULT;
 		if ( iFullTexturePlateMode==10 )
 		{
-			dwPoolType = D3DPOOL_MANAGED;
+			dwPoolType = IsD3D9ExDevice ( m_pD3D ) ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED;
 		}
 
 		// leefix - 150503 - perfect texture is one-to-one pixels and no mipmaps or alpha
@@ -1122,7 +1137,17 @@ DARKSDK LPDIRECT3DTEXTURE9 MakeFormat ( int iID, int iWidth, int iHeight, D3DFOR
 	memset ( test, 0, sizeof ( tagData ) );
 
 	D3DPOOL dwPool = D3DPOOL_MANAGED;
-	if ( dwUsage!=0 ) dwPool=D3DPOOL_DEFAULT;
+	DWORD dwActualUsage = dwUsage;
+	if ( dwUsage!=0 )
+	{
+		dwPool = D3DPOOL_DEFAULT;
+	}
+	else if ( IsD3D9ExDevice ( m_pD3D ) )
+	{
+		dwPool = D3DPOOL_DEFAULT;
+		if ( d3dformat != D3DFMT_DXT1 && d3dformat != D3DFMT_DXT2 && d3dformat != D3DFMT_DXT3 && d3dformat != D3DFMT_DXT4 && d3dformat != D3DFMT_DXT5 )
+			dwActualUsage = D3DUSAGE_DYNAMIC;
+	}
 
 	// create a new texture
 	hr = D3DXCreateTexture ( 
@@ -1130,7 +1155,7 @@ DARKSDK LPDIRECT3DTEXTURE9 MakeFormat ( int iID, int iWidth, int iHeight, D3DFOR
 							  iWidth,
 							  iHeight,
 							  1,
-							  dwUsage,
+							  dwActualUsage,
 							  d3dformat,
 							  dwPool,
 							  &test->lpTexture
@@ -1557,7 +1582,7 @@ DARKSDK bool Save ( char* szFilename, int iID, int iCompressionMode )
 					case 4 : dwD3DSurfaceFormat = D3DFMT_DXT4; break;
 					case 5 : dwD3DSurfaceFormat = D3DFMT_DXT5; break;
 				}
-				m_pD3D->CreateTexture ( srcddsd.Width, srcddsd.Height, 1, 0, dwD3DSurfaceFormat, D3DPOOL_MANAGED, &pTextureDDS, NULL );
+				m_pD3D->CreateTexture ( srcddsd.Width, srcddsd.Height, 1, 0, dwD3DSurfaceFormat, IsD3D9ExDevice ( m_pD3D ) ? D3DPOOL_SYSTEMMEM : D3DPOOL_MANAGED, &pTextureDDS, NULL );
 				if ( pTextureDDS )
 				{
 					// copy texture to DDS compressed texture
@@ -1677,7 +1702,7 @@ DARKSDK bool GrabImage ( int iID, int iX1, int iY1, int iX2, int iY2, int iTextu
 								  D3DX_DEFAULT,
 								  0,
 								  d3dformat,
-								  D3DPOOL_MANAGED,
+								  IsD3D9ExDevice ( m_pD3D ) ? D3DPOOL_SYSTEMMEM : D3DPOOL_MANAGED,
 								  &pTempTexture	       );
 
 		if ( pTempTexture )
@@ -2009,7 +2034,7 @@ DARKSDK void Stretch ( int iID, int Width, int Height )
 									  1,
 									  D3DX_DEFAULT,
 									  g_DefaultD3Dformat,
-									  D3DPOOL_MANAGED,
+									  IsD3D9ExDevice ( m_pD3D ) ? D3DPOOL_SYSTEMMEM : D3DPOOL_MANAGED,
 									  &pNewTexture			);
 
 	// leave if failed

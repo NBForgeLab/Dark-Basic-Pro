@@ -5,6 +5,21 @@
 
 extern LPDIRECT3DDEVICE9		m_pD3D;
 
+namespace
+{
+	inline D3DPOOL DefaultTexPool ( IDirect3DDevice9* pDevice )
+	{
+		if ( !pDevice ) return D3DPOOL_MANAGED;
+		IDirect3DDevice9Ex* pEx = NULL;
+		if ( SUCCEEDED ( pDevice->QueryInterface ( __uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&pEx) ) ) && pEx )
+		{
+			pEx->Release ( );
+			return D3DPOOL_DEFAULT;
+		}
+		return D3DPOOL_MANAGED;
+	}
+}
+
 struct _Textures Textures;
 
 extern files_found Q3A_Resources;
@@ -742,7 +757,7 @@ int _Textures::Load_By_FileName_Q2 ( LPSTR FileName, BOOL forceload )
 																		4,
 																		0,
 																		D3DFMT_UNKNOWN,
-																		D3DPOOL_MANAGED,
+																		DefaultTexPool ( m_pD3D ),
 																		D3DX_DEFAULT,
 																		D3DX_DEFAULT,
 																		0,
@@ -904,7 +919,7 @@ int _Textures::Load_By_FileName_Q3A ( LPSTR FileName, BOOL forceload )
 		(
 		m_pD3D, data, length,
 		//D3DX_DEFAULT, D3DX_DEFAULT, D3DX_DEFAULT, 0, D3DFMT_UNKNOWN, D3DPOOL_MANAGED, D3DX_FILTER_NONE, D3DX_DEFAULT, 0, &info, NULL,
-		D3DX_DEFAULT, D3DX_DEFAULT, 4, 0, D3DFMT_UNKNOWN, D3DPOOL_MANAGED, D3DX_FILTER_NONE, D3DX_DEFAULT, 0, &info, NULL,
+		D3DX_DEFAULT, D3DX_DEFAULT, 4, 0, D3DFMT_UNKNOWN, DefaultTexPool ( m_pD3D ), D3DX_FILTER_NONE, D3DX_DEFAULT, 0, &info, NULL,
 		&Textures.Tex [ n ].lpD3DTex
 	);
 	

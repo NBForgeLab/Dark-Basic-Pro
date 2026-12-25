@@ -921,7 +921,10 @@ DARKSDK bool UploadTexture ( sMDLTexture* pTexture, BYTE* pbData, BYTE* pbPal )
 
 	LPDIRECT3DTEXTURE9	lpTexture = NULL;
 
-	if ( FAILED ( D3DXCreateTexture ( m_pD3D, iOutWidth, iOutHeight, D3DX_DEFAULT, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &lpTexture ) ) )
+	IDirect3DDevice9Ex* pEx = NULL;
+	const bool bIsEx = m_pD3D && SUCCEEDED ( m_pD3D->QueryInterface ( __uuidof(IDirect3DDevice9Ex), reinterpret_cast<void**>(&pEx) ) ) && pEx;
+	if ( pEx ) pEx->Release ( );
+	if ( FAILED ( D3DXCreateTexture ( m_pD3D, iOutWidth, iOutHeight, D3DX_DEFAULT, 0, D3DFMT_A8R8G8B8, bIsEx ? D3DPOOL_SYSTEMMEM : D3DPOOL_MANAGED, &lpTexture ) ) )
 		return false;
 
 	D3DLOCKED_RECT	d3dlr;

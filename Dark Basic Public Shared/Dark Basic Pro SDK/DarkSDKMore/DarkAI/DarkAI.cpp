@@ -3727,3 +3727,78 @@ void AIRemoveDoor ( int iObjID, int container )
 
 	cWorld.RemoveDoor( iObjID, container );
 }
+
+#ifndef DARKSDK_COMPILE
+// DBPro x64 ABI adapters: keep Include/DarkAI.h float/LPSTR signatures intact
+// for C++ callers (e.g. Team.cpp) while exposing exact DBPro EAX float-bit,
+// pOldDestStr string-handle, and legacy-arity overloads matching stringtable.rc.
+namespace
+{
+	inline DWORD DbpFloatToDword ( float value )
+	{
+		DWORD bits = 0;
+		memcpy ( &bits, &value, sizeof ( bits ) );
+		return bits;
+	}
+
+	inline DWORD_PTR DbpReturnStringWithOldDest ( DWORD_PTR pOldDestStr, LPSTR pNewStr )
+	{
+		if ( g_pGlob && pOldDestStr )
+			g_pGlob->CreateDeleteString ( &pOldDestStr, 0 );
+		return reinterpret_cast<DWORD_PTR> ( pNewStr );
+	}
+}
+
+DLLEXPORT void AIStart ( )
+{
+	AIStart ( 0 );
+}
+
+DLLEXPORT void AIReset ( )
+{
+	AIReset ( 0 );
+}
+
+DLLEXPORT void AIPathAddPoint ( int iPathID, float x, float z )
+{
+	AIPathAddPoint ( iPathID, x, 0.0f, z, -1 );
+}
+
+DLLEXPORT void AIPathAddPoint ( int iPathID, float x, float z, int container )
+{
+	AIPathAddPoint ( iPathID, x, 0.0f, z, container );
+}
+
+DLLEXPORT void AIAddCoverPoint ( float fx, float fy, float fz )
+{
+	AIAddCoverPoint ( fx, fy, fz, 0.0f, nullptr );
+}
+
+DLLEXPORT DWORD AIGetPathPointX_DBP ( int iPathID, int iIndex ) { return DbpFloatToDword ( AIGetPathPointX ( iPathID, iIndex ) ); }
+DLLEXPORT DWORD AIGetPathPointZ_DBP ( int iPathID, int iIndex ) { return DbpFloatToDword ( AIGetPathPointZ ( iPathID, iIndex ) ); }
+DLLEXPORT DWORD AIGetPlayerX_DBP ( ) { return DbpFloatToDword ( AIGetPlayerX ( ) ); }
+DLLEXPORT DWORD AIGetPlayerZ_DBP ( ) { return DbpFloatToDword ( AIGetPlayerZ ( ) ); }
+DLLEXPORT DWORD AIGetEntityX_DBP ( int iObjID ) { return DbpFloatToDword ( AIGetEntityX ( iObjID ) ); }
+DLLEXPORT DWORD AIGetEntityZ_DBP ( int iObjID ) { return DbpFloatToDword ( AIGetEntityZ ( iObjID ) ); }
+DLLEXPORT DWORD AIGetEntityDestinationX_DBP ( int iObjID ) { return DbpFloatToDword ( AIGetEntityDestinationX ( iObjID ) ); }
+DLLEXPORT DWORD AIGetEntityDestinationZ_DBP ( int iObjID ) { return DbpFloatToDword ( AIGetEntityDestinationZ ( iObjID ) ); }
+DLLEXPORT DWORD AIGetEntityTargetX_DBP ( int iObjID ) { return DbpFloatToDword ( AIGetEntityTargetX ( iObjID ) ); }
+DLLEXPORT DWORD AIGetEntityTargetZ_DBP ( int iObjID ) { return DbpFloatToDword ( AIGetEntityTargetZ ( iObjID ) ); }
+DLLEXPORT DWORD AIGetEntityAngleY_DBP ( int iObjID ) { return DbpFloatToDword ( AIGetEntityAngleY ( iObjID ) ); }
+DLLEXPORT DWORD AIGetEntityMoveX_DBP ( int iObjID ) { return DbpFloatToDword ( AIGetEntityMoveX ( iObjID ) ); }
+DLLEXPORT DWORD AIGetEntityMoveZ_DBP ( int iObjID ) { return DbpFloatToDword ( AIGetEntityMoveZ ( iObjID ) ); }
+DLLEXPORT DWORD AIRayCast_DBP ( float x, float y, float z, float x2, float y2, float z2 ) { return DbpFloatToDword ( AIRayCast ( x, y, z, x2, y2, z2 ) ); }
+DLLEXPORT DWORD AILastObstacleCenterX_DBP ( ) { return DbpFloatToDword ( AILastObstacleCenterX ( ) ); }
+DLLEXPORT DWORD AILastObstacleCenterZ_DBP ( ) { return DbpFloatToDword ( AILastObstacleCenterZ ( ) ); }
+DLLEXPORT DWORD AILastObstacleRadius_DBP ( ) { return DbpFloatToDword ( AILastObstacleRadius ( ) ); }
+
+DLLEXPORT DWORD_PTR AIGetEntityState_DBP ( DWORD_PTR pOldDestStr, int iObjID )
+{
+	return DbpReturnStringWithOldDest ( pOldDestStr, AIGetEntityState ( iObjID ) );
+}
+
+DLLEXPORT DWORD_PTR AIGetEntityAction_DBP ( DWORD_PTR pOldDestStr, int iObjID )
+{
+	return DbpReturnStringWithOldDest ( pOldDestStr, AIGetEntityAction ( iObjID ) );
+}
+#endif

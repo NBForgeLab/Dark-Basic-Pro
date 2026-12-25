@@ -13,6 +13,7 @@
 #include <new>
 #include <memory>
 #include <cstdio>
+#include <unordered_set>
 
 // External Includes
 #include "..\error\cerror.h"
@@ -65,6 +66,20 @@ struct DBProStringHeader
 	uint32_t size;
 };
 
+struct DynamicStringRegistry
+{
+	SRWLOCK lock = SRWLOCK_INIT;
+	std::unordered_set<const void*> live;
+};
+
+static DynamicStringRegistry& GetDynamicStringRegistry()
+{
+	// Heap-allocated so teardown order during process exit cannot destroy the
+	// lock/set while another static destructor still releases a DBPro string.
+	static DynamicStringRegistry* pRegistry = new DynamicStringRegistry();
+	return *pRegistry;
+}
+
 static inline char* AllocateDynamicString(size_t len)
 {
 	// Reject lengths that would wrap size_t in sizeof(header)+len+1 or that
@@ -79,38 +94,46 @@ static inline char* AllocateDynamicString(size_t len)
 	DBProStringHeader* pHeader = reinterpret_cast<DBProStringHeader*>(pMem);
 	pHeader->magic = kDBProStringMagic;
 	pHeader->size = static_cast<uint32_t>(len);
-	return pMem + sizeof(DBProStringHeader);
+	char* pData = pMem + sizeof(DBProStringHeader);
+	try
+	{
+		DynamicStringRegistry& registry = GetDynamicStringRegistry();
+		AcquireSRWLockExclusive(&registry.lock);
+		registry.live.insert(pData);
+		ReleaseSRWLockExclusive(&registry.lock);
+	}
+	catch (...)
+	{
+		delete[] pMem;
+		throw;
+	}
+	return pData;
 }
 
 static inline bool IsDynamicHeapString(const void* ptr)
 {
 	if (!ptr) return false;
-	const char* strPtr = static_cast<const char*>(ptr);
-	const void* headerPtr = strPtr - sizeof(DBProStringHeader);
-	MEMORY_BASIC_INFORMATION mbi{};
-	if (VirtualQuery(headerPtr, &mbi, sizeof(mbi)) != sizeof(mbi)) return false;
-	if (mbi.State != MEM_COMMIT || (mbi.Protect != PAGE_READWRITE && mbi.Protect != PAGE_WRITECOPY)) return false;
-	const DBProStringHeader* pHeader = reinterpret_cast<const DBProStringHeader*>(headerPtr);
-	return (pHeader->magic == kDBProStringMagic);
+	DynamicStringRegistry& registry = GetDynamicStringRegistry();
+	AcquireSRWLockShared(&registry.lock);
+	const bool isLive = (registry.live.find(ptr) != registry.live.end());
+	ReleaseSRWLockShared(&registry.lock);
+	return isLive;
 }
 
 static inline void FreeDynamicString(void* ptr)
 {
 	if (!ptr) return;
+	DynamicStringRegistry& registry = GetDynamicStringRegistry();
+	AcquireSRWLockExclusive(&registry.lock);
+	const size_t erased = registry.live.erase(ptr);
+	ReleaseSRWLockExclusive(&registry.lock);
+	if (erased == 0)
+		return;
+
 	char* strPtr = static_cast<char*>(ptr);
-	void* headerPtr = strPtr - sizeof(DBProStringHeader);
-	MEMORY_BASIC_INFORMATION mbi{};
-	if (VirtualQuery(headerPtr, &mbi, sizeof(mbi)) == sizeof(mbi) &&
-		mbi.State == MEM_COMMIT &&
-		(mbi.Protect == PAGE_READWRITE || mbi.Protect == PAGE_WRITECOPY))
-	{
-		DBProStringHeader* pHeader = reinterpret_cast<DBProStringHeader*>(headerPtr);
-		if (pHeader->magic == kDBProStringMagic)
-		{
-			pHeader->magic = 0; // Clear magic to prevent double-free
-			delete[] reinterpret_cast<char*>(pHeader);
-		}
-	}
+	DBProStringHeader* pHeader = reinterpret_cast<DBProStringHeader*>(strPtr - sizeof(DBProStringHeader));
+	pHeader->magic = 0;
+	delete[] reinterpret_cast<char*>(pHeader);
 }
 
 // Array validation and architecture: array blocks carry a strongly-typed
@@ -2721,26 +2744,56 @@ DARKSDK DWORD_PTR CreateArray(DWORD dwSizeOfArray, DWORD dwSizeOfOneDataItem, DW
 	return reinterpret_cast<DWORD_PTR>(GetArrayDataPtr(pHeader));
 }
 
-constexpr size_t GetUdtFieldSize(char typeChar) noexcept
+constexpr size_t GetUdtFieldSize(char /*typeChar*/) noexcept
 {
-	switch (typeChar)
+	// On native x64, StructTable::CalculateSize (StructTable.cpp:301-314) pads
+	// every scalar UDT field to dwMinSlotSize = 8 bytes (sizeof(uintptr_t)),
+	// matching PEBuilder's compact type-pattern strings and ArrayDeleteElement.
+	return sizeof(uintptr_t);
+}
+
+static bool UdtPatternContainsString(const char* udtFormat) noexcept
+{
+	if (!udtFormat) return false;
+	for (const char* cur = udtFormat; *cur; ++cur)
 	{
-		case 'B': case 'b': // boolean
-		case 'Y': case 'y': // byte
-			return 1;
-		case 'W': case 'w': // word
-			return 2;
-		case 'L': case 'l': // integer
-		case 'F': case 'f': // float
-		case 'D': case 'd': // dword
-			return 4;
-		case 'O': case 'o': // double float
-		case 'R': case 'r': // double integer
-			return 8;
-		case 'S': case 's': // string
-			return sizeof(uintptr_t);
-		default:
-			return sizeof(uintptr_t);
+		if (*cur == 'S' || *cur == 's')
+			return true;
+	}
+	return false;
+}
+
+static void FreeStringsInElement(char* pElementBase, uint32_t typeId, size_t itemSize, const char* udtFormat)
+{
+	if (!pElementBase) return;
+	if (typeId == 2)
+	{
+		if (itemSize < sizeof(char*)) return;
+		char** ppStr = reinterpret_cast<char**>(pElementBase);
+		if (*ppStr)
+		{
+			FreeDynamicString(*ppStr);
+			*ppStr = nullptr;
+		}
+	}
+	else if (typeId >= 9 && udtFormat)
+	{
+		size_t itemOffset = 0;
+		for (const char* cur = udtFormat; *cur; ++cur)
+		{
+			if (itemOffset + sizeof(char*) > itemSize)
+				break;
+			if (*cur == 'S' || *cur == 's')
+			{
+				char** ppStr = reinterpret_cast<char**>(pElementBase + itemOffset);
+				if (*ppStr)
+				{
+					FreeDynamicString(*ppStr);
+					*ppStr = nullptr;
+				}
+			}
+			itemOffset += GetUdtFieldSize(*cur);
+		}
 	}
 }
 
@@ -2757,62 +2810,25 @@ DARKSDK void FreeStringsFromArray(DWORD_PTR dwArrayPtr)
 
 		if (pHeader->typeId == 2)
 		{
-			// String array: each element slot is a char* pointer in the data block
-			size_t dwSizeOfTable = pHeader->size;
+			const size_t dwSizeOfTable = pHeader->size;
+			const size_t itemSize = pHeader->itemSize ? pHeader->itemSize : sizeof(char*);
 			for (size_t n = 0; n < dwSizeOfTable; n++)
 			{
-				char** ppStr = reinterpret_cast<char**>(pData + n * sizeof(char*));
-				if (*ppStr)
-				{
-					if (IsDynamicHeapString(*ppStr))
-					{
-						FreeDynamicString(*ppStr);
-					}
-					*ppStr = nullptr;
-				}
+				FreeStringsInElement(pData + n * itemSize, 2, itemSize, nullptr);
 			}
 		}
 		else if (pHeader->typeId >= 9)
 		{
-			// UDT array: search pattern for 'S' fields
 			LPSTR UdtFormat = GetTypePatternCore(nullptr, pHeader->typeId);
 			if (UdtFormat)
 			{
-				bool ContainsString = false;
-				for (const char* CurrentItem = UdtFormat; *CurrentItem; ++CurrentItem)
+				if (UdtPatternContainsString(UdtFormat))
 				{
-					if (*CurrentItem == 'S' || *CurrentItem == 's')
+					const size_t arraySize = pHeader->size;
+					const size_t itemSize = pHeader->itemSize;
+					for (size_t position = 0; position < arraySize; ++position)
 					{
-						ContainsString = true;
-						break;
-					}
-				}
-
-				if (ContainsString)
-				{
-					size_t ArraySize = pHeader->size;
-					size_t ItemSize = pHeader->itemSize;
-
-					for (size_t Position = 0; Position < ArraySize; ++Position)
-					{
-						char* pElementBase = pData + Position * ItemSize;
-						size_t ItemOffset = 0;
-						for (const char* CurrentItem = UdtFormat; *CurrentItem; ++CurrentItem)
-						{
-							if (*CurrentItem == 'S' || *CurrentItem == 's')
-							{
-								char** ppStr = reinterpret_cast<char**>(pElementBase + ItemOffset);
-								if (*ppStr)
-								{
-									if (IsDynamicHeapString(*ppStr))
-									{
-										FreeDynamicString(*ppStr);
-									}
-									*ppStr = nullptr;
-								}
-							}
-							ItemOffset += GetUdtFieldSize(*CurrentItem);
-						}
+						FreeStringsInElement(pData + position * itemSize, pHeader->typeId, itemSize, UdtFormat);
 					}
 				}
 				delete[] UdtFormat;
@@ -2952,18 +2968,23 @@ DARKSDK DWORD_PTR ReDimCore(DWORD_PTR dwOldArrayPtr, DWORD dwNewTypeAndSizeOfEle
 	if (dwD9 > 0) dwD9 += 1;
 
 	// Old Header Info
+	if (!dwOldArrayPtr || !IsValidArrayHandle(dwOldArrayPtr))
+		return 0;
 	auto* pOldHeader = GetArrayHeader(dwOldArrayPtr);
 	DWORD dwSizeOfOneDataItem = pOldHeader->itemSize;
-	if (dwSizeOfOneDataItem > 1024000)
+	if (dwSizeOfOneDataItem == 0 || dwSizeOfOneDataItem > 1024000)
 		return 0;
 
 	DWORD dwTypeValueOfOneDataItem = pOldHeader->typeId;
 	DWORD dwNewSizeOfOneDataItem = dwNewTypeAndSizeOfElement / 4096;
 	DWORD dwNewTypeValueOfOneDataItem = dwNewTypeAndSizeOfElement - (dwNewSizeOfOneDataItem * 4096);
 
+	// Return 0 on type/size mismatch so DimDDD frees the old array and creates
+	// a fresh array of the requested type instead of silently returning a
+	// wrong-type handle to callers such as LoadArrayCore.
 	if (dwSizeOfOneDataItem != dwNewSizeOfOneDataItem ||
 		dwTypeValueOfOneDataItem != dwNewTypeValueOfOneDataItem)
-		return dwOldArrayPtr;
+		return 0;
 
 	// Create a New Array of new size
 	DWORD_PTR dwNewArrayPtr = DimCore(dwOldArrayPtr, dwNewTypeAndSizeOfElement, dwOD1, dwOD2, dwOD3, dwOD4, dwOD5, dwOD6, dwOD7, dwOD8, dwOD9);
@@ -2974,43 +2995,76 @@ DARKSDK DWORD_PTR ReDimCore(DWORD_PTR dwOldArrayPtr, DWORD dwNewTypeAndSizeOfEle
 	DWORD dwOld[9]; for (int i = 0; i < 9; i++) dwOld[i] = pOldHeader->dimensions[i];
 	DWORD dwNew[9]; for (int i = 0; i < 9; i++) dwNew[i] = pNewHeader->dimensions[i];
 
-	const char* pOldData = GetArrayDataPtr(pOldHeader);
+	char* pOldData = GetArrayDataPtr(pOldHeader);
 	char* pNewData = GetArrayDataPtr(pNewHeader);
 
-	// Work out old dim values from data chunk sizes
-	DWORD dwOldDims[9];
+	// Work out old and new dim values from cumulative dimension sizes
+	DWORD dwActualOldDims[9];
+	DWORD dwActualNewDims[9];
 	for (DWORD h = 0; h <= 8; h++)
 	{
-		DWORD dwDataChunkSize = (h == 0) ? 1 : dwOld[h - 1];
-		dwOldDims[h] = (dwDataChunkSize > 0) ? (dwOld[h] / dwDataChunkSize) : 1;
+		DWORD dwOldChunk = (h == 0) ? 1 : dwOld[h - 1];
+		dwActualOldDims[h] = (dwOldChunk > 0) ? (dwOld[h] / dwOldChunk) : 1;
+		if (dwActualOldDims[h] == 0) dwActualOldDims[h] = 1;
+
+		DWORD dwNewChunk = (h == 0) ? 1 : dwNew[h - 1];
+		dwActualNewDims[h] = (dwNewChunk > 0) ? (dwNew[h] / dwNewChunk) : 1;
+		if (dwActualNewDims[h] == 0) dwActualNewDims[h] = 1;
 	}
 
-	DWORD dwNewDims[9];
-	for (DWORD h = 0; h <= 8; h++)
-	{
-		DWORD dwDataChunkSize = (h == 0) ? 1 : dwNew[h - 1];
-		dwNewDims[h] = (dwDataChunkSize > 0) ? (dwNew[h] / dwDataChunkSize) : 1;
-	}
-
+	DWORD dwCopyDims[9];
 	for (int i = 0; i < 9; i++)
-		if (dwOldDims[i] > dwNewDims[i])
-			dwOldDims[i] = dwNewDims[i];
+		dwCopyDims[i] = (dwActualOldDims[i] < dwActualNewDims[i]) ? dwActualOldDims[i] : dwActualNewDims[i];
 
-	for (int h = 0; h <= 8; h++)
-		if (dwOldDims[h] == 0)
-			dwOldDims[h] = 1;
+	// Free strings inside any truncated tail elements that will not be copied
+	// into the resized array (ownership of preserved elements transfers below).
+	if (pOldHeader->size > 0 && (dwTypeValueOfOneDataItem == 2 || dwTypeValueOfOneDataItem >= 9))
+	{
+		LPSTR udtFormat = (dwTypeValueOfOneDataItem >= 9) ? GetTypePatternCore(nullptr, dwTypeValueOfOneDataItem) : nullptr;
+		const bool hasStrings = (dwTypeValueOfOneDataItem == 2) || UdtPatternContainsString(udtFormat);
+		if (hasStrings)
+		{
+			for (DWORD idx = 0; idx < pOldHeader->size; ++idx)
+			{
+				DWORD rem = idx;
+				bool preserved = true;
+				for (int k = 0; k < 9; ++k)
+				{
+					DWORD coord = rem % dwActualOldDims[k];
+					rem /= dwActualOldDims[k];
+					if (coord >= dwActualNewDims[k])
+					{
+						preserved = false;
+						break;
+					}
+				}
+				if (rem != 0)
+					preserved = false;
+
+				if (!preserved)
+				{
+					FreeStringsInElement(
+						pOldData + static_cast<size_t>(idx) * dwSizeOfOneDataItem,
+						dwTypeValueOfOneDataItem,
+						dwSizeOfOneDataItem,
+						udtFormat);
+				}
+			}
+		}
+		delete[] udtFormat;
+	}
 
 	if (pOldHeader->size > 0 && pNewHeader->size > 0)
 	{
-		for (DWORD dwI1 = 0; dwI1 < dwOldDims[0]; dwI1++)
-		for (DWORD dwI2 = 0; dwI2 < dwOldDims[1]; dwI2++)
-		for (DWORD dwI3 = 0; dwI3 < dwOldDims[2]; dwI3++)
-		for (DWORD dwI4 = 0; dwI4 < dwOldDims[3]; dwI4++)
-		for (DWORD dwI5 = 0; dwI5 < dwOldDims[4]; dwI5++)
-		for (DWORD dwI6 = 0; dwI6 < dwOldDims[5]; dwI6++)
-		for (DWORD dwI7 = 0; dwI7 < dwOldDims[6]; dwI7++)
-		for (DWORD dwI8 = 0; dwI8 < dwOldDims[7]; dwI8++)
-		for (DWORD dwI9 = 0; dwI9 < dwOldDims[8]; dwI9++)
+		for (DWORD dwI1 = 0; dwI1 < dwCopyDims[0]; dwI1++)
+		for (DWORD dwI2 = 0; dwI2 < dwCopyDims[1]; dwI2++)
+		for (DWORD dwI3 = 0; dwI3 < dwCopyDims[2]; dwI3++)
+		for (DWORD dwI4 = 0; dwI4 < dwCopyDims[3]; dwI4++)
+		for (DWORD dwI5 = 0; dwI5 < dwCopyDims[4]; dwI5++)
+		for (DWORD dwI6 = 0; dwI6 < dwCopyDims[5]; dwI6++)
+		for (DWORD dwI7 = 0; dwI7 < dwCopyDims[6]; dwI7++)
+		for (DWORD dwI8 = 0; dwI8 < dwCopyDims[7]; dwI8++)
+		for (DWORD dwI9 = 0; dwI9 < dwCopyDims[8]; dwI9++)
 		{
 			DWORD dwOldIndex = (dwI1)+(dwI2*dwOld[0])+(dwI3*dwOld[1])+(dwI4*dwOld[2])+(dwI5*dwOld[3])+(dwI6*dwOld[4])+(dwI7*dwOld[5])+(dwI8*dwOld[6])+(dwI9*dwOld[7]);
 			DWORD dwNewIndex = (dwI1)+(dwI2*dwNew[0])+(dwI3*dwNew[1])+(dwI4*dwNew[2])+(dwI5*dwNew[3])+(dwI6*dwNew[4])+(dwI7*dwNew[5])+(dwI8*dwNew[6])+(dwI9*dwNew[7]);
@@ -3360,45 +3414,20 @@ DARKSDK void ArrayDeleteElement(DWORD_PTR dwArrayPtr, int iIndex)
 		char* pData = GetArrayDataPtr(pHeader);
 		size_t dwOffset = static_cast<size_t>(iIndex) * dwDataItemSize;
 
-		// If UDT array, free strings inside deleted element
+		// If string or UDT array, free strings inside deleted element
 		DWORD dwInternalTypeIndex = pHeader->typeId;
 		if (dwInternalTypeIndex >= 9)
 		{
 			LPSTR pPattern = GetTypePatternCore(nullptr, dwInternalTypeIndex);
 			if (pPattern)
 			{
-				size_t dwTypeInternalOffset = 0;
-				size_t patternLen = strlen(pPattern);
-				for (size_t n = 0; n < patternLen; n++)
-				{
-					if (pPattern[n] == 'S')
-					{
-						char** pStringData = reinterpret_cast<char**>(pData + dwOffset + dwTypeInternalOffset);
-						if (*pStringData)
-						{
-							if (IsDynamicHeapString(*pStringData))
-							{
-								FreeDynamicString(*pStringData);
-							}
-							*pStringData = nullptr;
-						}
-					}
-					dwTypeInternalOffset += sizeof(uintptr_t);
-				}
+				FreeStringsInElement(pData + dwOffset, dwInternalTypeIndex, dwDataItemSize, pPattern);
 				delete[] pPattern;
 			}
 		}
 		else if (dwInternalTypeIndex == 2)
 		{
-			char** pStringData = reinterpret_cast<char**>(pData + dwOffset);
-			if (*pStringData)
-			{
-				if (IsDynamicHeapString(*pStringData))
-				{
-					FreeDynamicString(*pStringData);
-				}
-				*pStringData = nullptr;
-			}
+			FreeStringsInElement(pData + dwOffset, 2, dwDataItemSize, nullptr);
 		}
 
 		// Shift elements after iIndex down by one slot
