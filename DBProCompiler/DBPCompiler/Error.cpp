@@ -77,10 +77,9 @@ void CError::PrepareVerboseErrorHeader([[maybe_unused]] DWORD LineNumber, LPCSTR
 		CStr pStr(65);
 		LPSTR pPointer=g_pStatementList->GetFileDataPointer();
 		LPSTR pPointerEnd=g_pStatementList->GetFileDataEnd();
-		if(pPointer)
+		if(pPointer && pPointerEnd && pPointerEnd > pPointer)
 		{
 			pStr.CopyFromPtr(pPointer, pPointerEnd, 64);
-			pStr.SetChar(64,0);
 			AddErrorString(pStr.GetStr());
 			AddErrorString("");
 		}

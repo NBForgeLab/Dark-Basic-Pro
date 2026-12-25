@@ -118,6 +118,8 @@ CDBPCompiler::CDBPCompiler(const char* pCompilerFilename)
 	m_bEncryptionState=false;
 	m_bDoubleLiterals=false;
 	m_bSpeedOverStabilityState=false;
+	m_bRemoveSafetyCode=false;
+	m_bSafeArrays=false;
 	m_bGenerateHelpTxtOn=false;
 	#ifdef MAKEHELPTXT
 	// lee - 210406 - can switch this to true to generate new HELPTXT in plugins folder
@@ -720,7 +722,7 @@ bool CDBPCompiler::UnfoldFileDataConstants(void)
 					auto pStrValueOwner = std::make_unique<CStr>(dwStringLength);
 					CStr* pStrValue = pStrValueOwner.get();
 
-					pStrValue->CopyFromPtr(pStringStart, pStringStart, dwStringLength);
+					pStrValue->CopyFromPtr(pStringStart, pStringEnd, dwStringLength);
 
 					// Skip white chars
 					pStrValue->EatEdgeSpacesandTabs(nullptr);

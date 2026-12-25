@@ -31,6 +31,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <charconv>
 
 // External Class Pointer
 extern CEXEBlock* g_pEXE;
@@ -1630,7 +1631,7 @@ void CASMWriter::CalculateArrayOffsetInRBX ( CStr* pPIndex )
 			else
 			{
 				// Normal specified index
-				WriteASMLine(static_cast<DWORD>(ASMOp::MOVRBXIMM4), pPIndex->GetStr());
+				WriteASMLine1IMM(static_cast<DWORD>(ASMOp::MOVRBXIMM4), pPIndex->GetStr(), 2);
 			}
 		}
 
@@ -1643,12 +1644,12 @@ void CASMWriter::CalculateArrayOffsetInRBX ( CStr* pPIndex )
 			WriteASMLine(static_cast<DWORD>(ASMOp::CMPRDXRBX), "");
 			WriteASMLine(static_cast<DWORD>(ASMOp::POPRDX), "");//added 300305 - to stop RDX overwritten as it can store DOUBLE compoent!
 			WriteASMLeapMarkerJump(static_cast<DWORD>(ASMOp::JGE), 2);
-			WriteASMLine(static_cast<DWORD>(ASMOp::CMPRBX4), "-1");
+			WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRBX4), "-1", 2);
 			WriteASMLeapMarkerJump(static_cast<DWORD>(ASMOp::JLE), 3);
 		}
 	}
 	else
-		WriteASMLine(static_cast<DWORD>(ASMOp::MOVRBXIMM4), "0");
+		WriteASMLine1IMM(static_cast<DWORD>(ASMOp::MOVRBXIMM4), "0", 2);
 }
 
 void CASMWriter::WriteASMARRtoRAX(DWORD dwMode, CStr* pP, CStr* pOffset, DWORD dwPType, DWORD dwPOffset)
@@ -1849,7 +1850,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 		}
 		if ( dwP1Mode==static_cast<DWORD>(ParamMode::Rbp) )
 		{
-			WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXRBP), nullptr );
+			WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXRBP), "" );
 			WriteASMLine(static_cast<DWORD>(ASMOp::ADDRAXIMM8), pP1->GetStr()+2 );
 		}
 		if ( dwP1Offset>0 )
@@ -1858,7 +1859,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 			num.SetNumericText(dwP1Offset);
 			WriteASMLine(static_cast<DWORD>(ASMOp::ADDRAXIMM8), num.GetStr());
 		}
-		WriteASMLine(static_cast<DWORD>(ASMOp::PUSHRAX), nullptr);
+		WriteASMLine(static_cast<DWORD>(ASMOp::PUSHRAX), "");
 		RecordPendingCallArg(0, 1u);
 		WriteASMComment("PUSH ADDRESS TO STACK", "", "", "");
 	}
@@ -1912,20 +1913,20 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 			if(pP1->GetChar(0)=='@')
 			{
 				WriteASMXtoRAX(dwP1Mode, pP1, pP1Off, dwP1Type, dwP1Offset);
-				WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAX4), "0");
+				WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRAX4), "0", 2);
 			}
 			else
 			{
 				// IMM
 				if(pP1->GetValue()==0)
 				{
-					WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "0");
-					WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAX4), "0");
+					WriteASMLine1IMM(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "0", 2);
+					WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRAX4), "0", 2);
 				}
 				else
 				{
-					WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "1");
-					WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAX4), "0");
+					WriteASMLine1IMM(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "1", 2);
+					WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRAX4), "0", 2);
 				}
 			}
 		}
@@ -1945,7 +1946,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 				dword1Str.SetDWORDNumericText(dwDWORDRep);			
 
 				// IMM
-				WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAX4), dword1Str.GetStr());
+				WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRAX4), dword1Str.GetStr(), 2);
 			}
 		}
 		WriteASMComment("CONDITION COMPARE", "", "", "");
@@ -2112,7 +2113,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 		WriteASMLine(static_cast<DWORD>(ASMOp::MOVRBXMEM4), pP1->GetStr());
 
 		// Compare the values
-		WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAXRBX4), nullptr);
+		WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAXRBX4), "");
 
 		// Jump over line that sets the flag
 		WriteASMLine(static_cast<DWORD>(ASMOp::JE), "17");
@@ -2188,7 +2189,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 		{
 			// If runtime error DWORD is not zero, error occurred
 			WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXMEM4), "@$_ERR_");
-			WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAX4), "0");
+			WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRAX4), "0", 2);
 			WriteASMLine(static_cast<DWORD>(ASMOp::JE), "39");
 
 			// Work out BREAK Position
@@ -2210,7 +2211,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 		{
 			// If runtime error DWORD is not zero, error occurred
 			WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXMEM4), "@$_ERR_");
-			WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAX4), "0");
+			WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRAX4), "0", 2);
 			WriteASMLine(static_cast<DWORD>(ASMOp::JNE), "$labelend");
 
 			// Comment Details
@@ -2320,7 +2321,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 						WriteASMLine2IMM(dwCorrectASMCode, nullptr, pP2->GetStr(), dwIMMSize);
 
 						// leefix - 250604 - u54 - avoid division by zero with RT error
-						WriteASMLine(static_cast<DWORD>(ASMOp::CMPRBX4), "0");
+						WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRBX4), "0", 2);
 						WriteASMLine(static_cast<DWORD>(ASMOp::JNE), "22");
 
 						// runtime error if not leaped over
@@ -2369,8 +2370,8 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 						//   CMP RAX, 0     ; ZF=1 when operand is logically false
 						//   MOV RAX, 0     ; clear result, preserving flags
 						//   SETE AL        ; AL=1 when operand==0, else 0
-						WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAX4), "0");
-						WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "0");
+						WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRAX4), "0", 2);
+						WriteASMLine1IMM(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "0", 2);
 						WriteASMLine(static_cast<DWORD>(ASMOp::SETE), "");
 					}
 					break;
@@ -2419,7 +2420,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 					// and only if sub-4byte RAX op used
 					if(dwP2Type==4 || dwP2Type==5 || dwP2Type==6)//bool,byte,word only
 					{
-						WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "0");
+						WriteASMLine1IMM(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "0", 2);
 					}
 				}
 
@@ -2465,7 +2466,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 					case static_cast<DWORD>(ASMTask::Mod):
 					{
 						// avoid divide by zero
-						WriteASMLine(static_cast<DWORD>(ASMOp::CMPRBX4), "0");
+						WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRBX4), "0", 2);
 						WriteASMLine(static_cast<DWORD>(ASMOp::JNE), "22");
 
 						// runtime error if not leaped over
@@ -2509,8 +2510,8 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 					{
 						// Same value-local normalization as the P2-immediate path:
 						// CMP RAX,0 / MOV RAX,0 / SETE AL.
-						WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAX4), "0");
-						WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "0");
+						WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRAX4), "0", 2);
+						WriteASMLine1IMM(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "0", 2);
 						WriteASMLine(static_cast<DWORD>(ASMOp::SETE), "");
 					}
 					break;
@@ -2620,7 +2621,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 			WriteASMLine(static_cast<DWORD>(ASMOp::POPRDX), "");
 
 			// cmp and setcc
-			WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "0");
+			WriteASMLine1IMM(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "0", 2);
 			DWORD dwCorrectASMCode=DetermineASMCall(static_cast<DWORD>(ASMOp::CMPRDXRBX1),dwP1Type);
 			WriteASMLine(dwCorrectASMCode, "");
 			switch(dwTask)
@@ -2711,7 +2712,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 		// Jump to breakpoint
 		WriteASMLine(static_cast<DWORD>(ASMOp::MOVRBXMEM4), "@$_REK_");
 		WriteASMLine2(static_cast<DWORD>(ASMOp::MOVMEMIMM4), "@$_REK_", "0");
-		WriteASMLine(static_cast<DWORD>(ASMOp::JMPRBX), 0);
+		WriteASMLine(static_cast<DWORD>(ASMOp::JMPRBX), "");
 
 		// Complete LEAP-FORWARD Marker (jump here if skip breakpoint resume)
 		g_pASMWriter->WriteASMLeapMarkerEnd(0);
@@ -2756,7 +2757,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 		*/
 
 		// Force a check of the array as we NEED it to find the array index (safe arrays or no)
-		WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAX4), "0");
+		WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRAX4), "0", 2);
 		WriteASMLeapMarkerJump(static_cast<DWORD>(ASMOp::JE), 4);
 		WriteASMLine(static_cast<DWORD>(ASMOp::MOVRDXRAXOFF32), "-4");
 		WriteASMLine(static_cast<DWORD>(ASMOp::PUSHRDX), "");
@@ -2780,7 +2781,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 
 		if(GetArrayCheckFlag())
 		{
-			WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAX4), "0");
+			WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRAX4), "0", 2);
 			WriteASMLeapMarkerJump(static_cast<DWORD>(ASMOp::JE), 4);
 		}
 
@@ -2820,7 +2821,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 		}
 		if ( dwP1Mode==static_cast<DWORD>(ParamMode::Rbp) )
 		{
-			WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXRBP), nullptr );
+			WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXRBP), "" );
 			WriteASMLine(static_cast<DWORD>(ASMOp::ADDRAXIMM8), pP1->GetStr()+2 );
 		}
 		if ( dwP1Offset>0 )
@@ -2840,7 +2841,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 			WriteASMLine(static_cast<DWORD>(ASMOp::SUBRAXIMM8), "8");
 
 			// push udtptr to stack
-			WriteASMLine(static_cast<DWORD>(ASMOp::PUSHFROMRAX), nullptr);
+			WriteASMLine(static_cast<DWORD>(ASMOp::PUSHFROMRAX), "");
 		}
 
 		// Record the UDT as a single integer-shaped argument spanning all of
@@ -2855,6 +2856,39 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 	return true;
 }
 
+namespace
+{
+bool IsBranchOrCallOp(DWORD dwOp) noexcept
+{
+	switch (static_cast<ASMOp>(dwOp))
+	{
+		case ASMOp::JMP:
+		case ASMOp::JNE:
+		case ASMOp::JE:
+		case ASMOp::JMPREL:
+		case ASMOp::JMPRBX:
+		case ASMOp::JGE:
+		case ASMOp::JLE:
+		case ASMOp::CALLMEM:
+		case ASMOp::CALLABS:
+			return true;
+		default:
+			return false;
+	}
+}
+
+bool IsSignedDecimalLiteral(std::string_view text) noexcept
+{
+	if (text.empty())
+		return false;
+	std::int64_t value = 0;
+	const char* begin = text.data();
+	const char* end = text.data() + text.size();
+	const auto [ptr, ec] = std::from_chars(begin, end, value);
+	return ec == std::errc{} && ptr == end;
+}
+} // namespace
+
 bool CASMWriter::WriteASMLine(DWORD dwOp, std::string_view opData)
 {
 	// DBM Code
@@ -2866,9 +2900,16 @@ bool CASMWriter::WriteASMLine(DWORD dwOp, std::string_view opData)
 	strDBMLine.AddText(opData);
 	if(g_pDBMWriter->OutputDBM(&strDBMLine)==false) return false;
 
-	// ASM Code
+	// ASM Code: encode numeric immediate/displacement operands directly inline
+	// so genuine immediates (e.g. CMP EAX, 0 or UDT field offset 0) are never
+	// recorded as ReferenceRecord{label="0", slotBytes=4} leap placeholders.
 	if(m_bASMOpData[dwOp]==true)
-		CreateASMMiddle(m_iASMPreOp[dwOp], m_iASMOp1[dwOp], m_iASMOp2[dwOp], opData, m_iASMOp3[dwOp]);
+	{
+		if(!IsBranchOrCallOp(dwOp) && IsSignedDecimalLiteral(opData))
+			CreateASMMiddleCore(m_iASMPreOp[dwOp], m_iASMOp1[dwOp], m_iASMOp2[dwOp], opData, {}, true, 0, m_iASMOp3[dwOp]);
+		else
+			CreateASMMiddle(m_iASMPreOp[dwOp], m_iASMOp1[dwOp], m_iASMOp2[dwOp], opData, m_iASMOp3[dwOp]);
+	}
 	else
 		CreateASMMiddle(m_iASMPreOp[dwOp], m_iASMOp1[dwOp], m_iASMOp2[dwOp], {}, m_iASMOp3[dwOp]);
 
@@ -3010,7 +3051,7 @@ bool CASMWriter::WriteASMLeapMarkerEnd(DWORD di)
 bool CASMWriter::WriteASMCheckBreakPointVar(void)
 {
 	WriteASMLine(static_cast<DWORD>(ASMOp::MOVRAXMEM4), "@$_REK_");
-	WriteASMLine(static_cast<DWORD>(ASMOp::CMPRAX4), "0");
+	WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRAX4), "0", 2);
 	return true;
 }
 

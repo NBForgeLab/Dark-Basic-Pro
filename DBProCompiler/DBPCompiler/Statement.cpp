@@ -2782,22 +2782,6 @@ bool CStatement::DoInstruction(DWORD StatementLineNumber, [[maybe_unused]] DWORD
 	return true;
 }
 
-static bool IsSimpleIdentifier(const std::string& name)
-{
-	if (name.empty()) return false;
-	if (!isalpha(name[0]) && name[0] != '_') return false;
-	for (size_t i = 1; i < name.size(); ++i)
-	{
-		char c = name[i];
-		if (i == name.size() - 1 && (c == '$' || c == '#' || c == '%'))
-		{
-			continue;
-		}
-		if (!isalnum(c) && c != '_') return false;
-	}
-	return true;
-}
-
 bool CStatement::DoAssignment(DWORD StatementLineNumber, DWORD TokenID)
 {
 	LPSTR pPointer = g_pStatementList->GetFileDataPointer();
@@ -2809,53 +2793,10 @@ bool CStatement::DoAssignment(DWORD StatementLineNumber, DWORD TokenID)
 	CStr altString(pAlternateFullString.get());
 	DWORD dwPos = altString.FindFirstChar('=');
 
-	if (dwPos != 0xFFFFFFFF)
-	{
-		std::string fullStr(pAlternateFullString.get());
-		std::string varName = fullStr.substr(0, dwPos);
-		std::string valStr = fullStr.substr(dwPos + 1);
-
-		// Trim whitespace
-		varName.erase(varName.find_last_not_of(" \t\r\n") + 1);
-		varName.erase(0, varName.find_first_not_of(" \t\r\n"));
-
-		valStr.erase(valStr.find_last_not_of(" \t\r\n") + 1);
-		valStr.erase(0, valStr.find_first_not_of(" \t\r\n"));
-
-		bool isSimpleId = IsSimpleIdentifier(varName);
-		if (!varName.empty() && (varName.back() == '$' || varName.back() == '#' || varName.find('.') != std::string::npos)) {
-			isSimpleId = false;
-		}
-
-		std::unique_ptr<ASTNode> parsedExpr = nullptr;
-		if (isSimpleId) {
-			parsedExpr = ASTExpressionParser::Parse(valStr);
-		}
-
-		// Helper to verify AST tree consists only of supported basic types
-		std::function<bool(ASTNode*)> isSupportedAST = [&](ASTNode* node) -> bool {
-			if (!node) return false;
-			if (dynamic_cast<ASTLiteralNode*>(node)) return true;
-			if (auto varNode = dynamic_cast<ASTVariableNode*>(node)) {
-				const std::string& name = varNode->m_varName;
-				return !name.empty() && name.back() != '$' && name.back() != '#' && name.find('.') == std::string::npos;
-			}
-			if (auto binNode = dynamic_cast<ASTBinaryOpNode*>(node)) {
-				return isSupportedAST(binNode->m_left.get()) && isSupportedAST(binNode->m_right.get());
-			}
-			return false;
-		};
-
-		if (parsedExpr != nullptr && !isSupportedAST(parsedExpr.get())) {
-			parsedExpr = nullptr;
-		}
-
-		// Parsing is intentionally side-effect free with respect to the target
-		// backend. CASTAssignment::WriteDBM performs code generation and may only
-		// run later, inside an initialized CodeGenerationSession. The legacy
-		// assignment object created below remains the active production path until
-		// AST assignment nodes replace it at the statement-model boundary.
-	}
+	// Note: speculative ASTExpressionParser::Parse() removed here because its
+	// result was unconditionally discarded and its recursive backtracking had
+	// O(2^N) worst-case runtime on chained unary minus inputs (e.g. a = ---...1).
+	// CASTAssignment::WriteDBM retains the AST path when opted in explicitly.
 
 	// pAlternateFullString / altString released automatically (RAII)
 
@@ -3109,7 +3050,6 @@ bool CStatement::DoDeAllocation(DWORD StatementLineNumber)
 	pInstruction->SetValue(g_pInstructionTable->GetIIValue(static_cast<DWORD>(InternalInstruction::Free)));
 	pInstruction->SetInstructionRef(g_pInstructionTable->GetRef(static_cast<DWORD>(InternalInstruction::Free)));
 	pInstruction->SetParamMax(1);
-	pInstruction->SetReturnParameter(new CStr(addressString.GetStr()));
 	pInstruction->SetParameter(pArrayParameter.release());
 	pInstruction->SetLineNumber(StatementLineNumber);
 
@@ -3550,6 +3490,12 @@ bool CStatement::DoUserFunctionExit(DWORD StatementLineNumber, [[maybe_unused]] 
 
 	// leefix - 220604 - u54 - Check if return param matches function return type
 	CInstructionTableEntry* pEntry = g_pInstructionTable->FindUserFunction ( g_pStatementList->GetUserFunctionName() );
+	if ( pEntry == nullptr )
+	{
+		const DWORD errLineNumber = g_pStatementList->GetTokenLineNumber();
+		g_pErrorReport->SetParserError(errLineNumber, "Cannot use EXITFUNCTION command outside a function.");
+		return false;
+	}
 	DWORD dwReturnType = pEntry->GetReturnParam();
 	if ( pParameter )
 	{

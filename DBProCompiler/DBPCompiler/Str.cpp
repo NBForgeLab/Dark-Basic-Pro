@@ -316,10 +316,26 @@ void CStr::CopyToPtr(LPSTR pPointer) const
 
 void CStr::CopyFromPtr(LPSTR pPointer, LPSTR pPointerEnd, DWORD length)
 {
-	if(length + 1 > m_buffer.size()) Enlarge(length + 1);
-	if(pPointer + length > pPointerEnd) length = static_cast<DWORD>(length - (pPointerEnd - pPointer));
-	memcpy(m_buffer.data(), pPointer, length);
-	m_buffer[length] = '\0';
+	if(pPointer == nullptr || pPointerEnd == nullptr || pPointerEnd <= pPointer)
+	{
+		if(m_buffer.empty())
+			m_buffer.assign(1, '\0');
+		else
+			m_buffer[0] = '\0';
+		m_dwLen = 0;
+		return;
+	}
+	const std::size_t available = static_cast<std::size_t>(pPointerEnd - pPointer);
+	const std::size_t copyLength = (std::min)(static_cast<std::size_t>(length), available);
+	if(copyLength + 1 > m_buffer.size())
+	{
+		Enlarge(static_cast<DWORD>(copyLength + 1));
+	}
+	if(copyLength > 0)
+	{
+		std::memcpy(m_buffer.data(), pPointer, copyLength);
+	}
+	m_buffer[copyLength] = '\0';
 	UpdateLen();
 }
 
