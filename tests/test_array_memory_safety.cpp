@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 #include <windows.h>
 #include <cstdint>
+#include <cstring>
+#include <new>
+#include <unordered_set>
 
 static constexpr uint32_t kDBProStringMagic = 0xDB575247;
 
@@ -10,46 +13,68 @@ struct DBProStringHeader
 	uint32_t size;
 };
 
+struct DynamicStringRegistry
+{
+	SRWLOCK lock = SRWLOCK_INIT;
+	std::unordered_set<const void*> live;
+};
+
+static DynamicStringRegistry& GetDynamicStringRegistry()
+{
+	static DynamicStringRegistry* pRegistry = new DynamicStringRegistry();
+	return *pRegistry;
+}
+
 static inline char* AllocateDynamicString(size_t len)
 {
+	if (len > 0xFFFFFFFEu - sizeof(DBProStringHeader))
+		throw std::bad_alloc();
 	const size_t totalBytes = sizeof(DBProStringHeader) + len + 1;
 	char* pMem = new char[totalBytes];
 	memset(pMem, 0, totalBytes);
 	DBProStringHeader* pHeader = reinterpret_cast<DBProStringHeader*>(pMem);
 	pHeader->magic = kDBProStringMagic;
 	pHeader->size = static_cast<uint32_t>(len);
-	return pMem + sizeof(DBProStringHeader);
+	char* pData = pMem + sizeof(DBProStringHeader);
+	try
+	{
+		DynamicStringRegistry& registry = GetDynamicStringRegistry();
+		AcquireSRWLockExclusive(&registry.lock);
+		registry.live.insert(pData);
+		ReleaseSRWLockExclusive(&registry.lock);
+	}
+	catch (...)
+	{
+		delete[] pMem;
+		throw;
+	}
+	return pData;
 }
 
 static inline bool IsDynamicHeapString(const void* ptr)
 {
 	if (!ptr) return false;
-	const char* strPtr = static_cast<const char*>(ptr);
-	const void* headerPtr = strPtr - sizeof(DBProStringHeader);
-	MEMORY_BASIC_INFORMATION mbi{};
-	if (VirtualQuery(headerPtr, &mbi, sizeof(mbi)) != sizeof(mbi)) return false;
-	if (mbi.State != MEM_COMMIT || (mbi.Protect != PAGE_READWRITE && mbi.Protect != PAGE_WRITECOPY)) return false;
-	const DBProStringHeader* pHeader = reinterpret_cast<const DBProStringHeader*>(headerPtr);
-	return (pHeader->magic == kDBProStringMagic);
+	DynamicStringRegistry& registry = GetDynamicStringRegistry();
+	AcquireSRWLockShared(&registry.lock);
+	const bool isLive = (registry.live.find(ptr) != registry.live.end());
+	ReleaseSRWLockShared(&registry.lock);
+	return isLive;
 }
 
 static inline void FreeDynamicString(void* ptr)
 {
 	if (!ptr) return;
+	DynamicStringRegistry& registry = GetDynamicStringRegistry();
+	AcquireSRWLockExclusive(&registry.lock);
+	const size_t erased = registry.live.erase(ptr);
+	ReleaseSRWLockExclusive(&registry.lock);
+	if (erased == 0)
+		return;
+
 	char* strPtr = static_cast<char*>(ptr);
-	void* headerPtr = strPtr - sizeof(DBProStringHeader);
-	MEMORY_BASIC_INFORMATION mbi{};
-	if (VirtualQuery(headerPtr, &mbi, sizeof(mbi)) == sizeof(mbi) &&
-		mbi.State == MEM_COMMIT &&
-		(mbi.Protect == PAGE_READWRITE || mbi.Protect == PAGE_WRITECOPY))
-	{
-		DBProStringHeader* pHeader = reinterpret_cast<DBProStringHeader*>(headerPtr);
-		if (pHeader->magic == kDBProStringMagic)
-		{
-			pHeader->magic = 0; // Clear magic to prevent double-free
-			delete[] reinterpret_cast<char*>(pHeader);
-		}
-	}
+	DBProStringHeader* pHeader = reinterpret_cast<DBProStringHeader*>(strPtr - sizeof(DBProStringHeader));
+	pHeader->magic = 0;
+	delete[] reinterpret_cast<char*>(pHeader);
 }
 
 // Direct contract test verifying IsDynamicHeapString behavior on static literals vs heap pointers

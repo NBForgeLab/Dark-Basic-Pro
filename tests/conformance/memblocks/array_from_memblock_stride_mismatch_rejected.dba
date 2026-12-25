@@ -1,0 +1,26 @@
+REM EXPECT: COMPILE_SUCCESS
+REM EXPECT: EXIT_CODE 1
+REM EXPECT: TIMEOUT_SECONDS 5
+
+REM Loading a memblock whose byte count is not elementCount * itemSize must be
+REM rejected, not silently truncated into the array. The shipped segment .bin
+REM caches carry a 32-bit stride (65*232) while the x64 array expects 65*464;
+REM CreateArrayFromMemblock currently copies min(arrayBytes, memblockSize)
+REM verbatim and the caller then interprets the block at the wrong stride, so
+REM every field past the copied prefix is misread with no diagnostic at all.
+
+TYPE StrideProbeType
+    a AS INTEGER
+    b AS INTEGER
+    s AS STRING
+ENDTYPE
+
+DIM dst(3) AS StrideProbeType
+make memblock 1, 48
+make array from memblock dst(0), 1
+
+if file exist("output.txt") = 1 then delete file "output.txt"
+open to write 1, "output.txt"
+write string 1, "CORRUPT_SILENTLY_ACCEPTED"
+close file 1
+end

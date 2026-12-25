@@ -1,0 +1,33 @@
+REM EXPECT: COMPILE_SUCCESS
+REM EXPECT: RUNTIME_OUTPUT "STRIDE_OK: 24,96"
+REM EXPECT: EXIT_CODE 0
+REM EXPECT: TIMEOUT_SECONDS 5
+
+REM The memblock produced from a UDT array must span elementCount * itemSize
+REM using the runtime's true x64 stride (8-byte aligned: 4+4pad+4+4pad+8 = 24),
+REM not a 32-bit packed stride (12). Segment .bin caches serialize exactly this
+REM blob, so a halved stride here is what produced the legacy 232-byte caches.
+
+TYPE StrideProbeType
+    a AS INTEGER
+    b AS INTEGER
+    s AS STRING
+ENDTYPE
+
+DIM one(0) AS StrideProbeType
+make memblock from array 1, one(0)
+s1 = get memblock size(1)
+delete memblock 1
+
+DIM four(3) AS StrideProbeType
+make memblock from array 2, four(0)
+s4 = get memblock size(2)
+delete memblock 2
+
+stride = (s4 - s1) / 3
+
+if file exist("output.txt") = 1 then delete file "output.txt"
+open to write 1, "output.txt"
+write string 1, "STRIDE_OK: " + str$(stride) + "," + str$(s4)
+close file 1
+end

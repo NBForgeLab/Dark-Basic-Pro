@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 #include <cstring>
+#include <filesystem>
+#include <string>
+#include <vector>
 #include <windows.h>
 #include "DBPLogger.h"
 #include "Str.h"
@@ -9,6 +12,7 @@
 #include "VarTable.h"
 #include "InstructionTable.h"
 #include "InstructionTableEntry.h"
+#include "DbpPluginAbi.h"
 #include "Error.h"
 #include "ASMWriter.h"
 
@@ -153,4 +157,209 @@ TEST_F(InstructionTableTest, ResolveEntryMatchesCaseInsensitive) {
     EXPECT_TRUE(g_pInstructionTable->FindInstruction(
         false, query, 0, &dwData, &dwParamMax, &dwLength, &pRef));
     EXPECT_NE(pRef, nullptr);
+}
+
+// --- v1 descriptor loading (replaces LoadStringA string-table parsing) -----
+
+namespace {
+
+DbpStatus DescStubInvoke(const DbpCallContext*, const DbpValue*, DbpValue*) {
+    return kDbpOk;
+}
+
+const DbpCommandDesc kDescFixtureCommands[] = {
+    {"DESCFILE CLOSE", "L", kDbpVoid, "File Number", &DescStubInvoke, 0, 0},
+    {"DESCFILE EXIST", "S", kDbpInt32, "Filename", &DescStubInvoke, 0, 0},
+    {"DESCFILE READ", "LL", kDbpInt32, "File Number, Variable", &DescStubInvoke,
+     kDbpFlagByRefOut, 2},
+};
+
+const DbpPluginDescriptor kDescFixture = {
+    DBP_PLUGIN_ABI_MAGIC, DBP_PLUGIN_ABI_VERSION, "DescFile", 1,
+    3, kDescFixtureCommands, nullptr, nullptr};
+
+} // namespace
+
+// A valid descriptor registers every command so it is findable by the
+// keyword and param signature — no .rc string table, no mangled name.
+TEST_F(InstructionTableTest, LoadCommandsFromDescriptorRegistersAllCommands) {
+    char category[] = "file";
+    char dllName[] = "DBProFile.dll";
+
+    ASSERT_TRUE(g_pInstructionTable->LoadCommandsFromDescriptor(
+        category, dllName, &kDescFixture));
+
+    char name1[] = "DESCFILE CLOSE";
+    char params1[] = "L";
+    EXPECT_TRUE(g_pInstructionTable->FindInstructionWithNameAndParams(name1, params1));
+
+    char name2[] = "DESCFILE EXIST";
+    char params2[] = "S";
+    EXPECT_TRUE(g_pInstructionTable->FindInstructionWithNameAndParams(name2, params2));
+}
+
+// A by-ref out command keeps the legacy +10 return-param encoding so the
+// backend generates the store-to-variable code exactly as before.
+TEST_F(InstructionTableTest, LoadCommandsFromDescriptorPreservesByRefEncoding) {
+    char category[] = "file";
+    char dllName[] = "DBProFile.dll";
+
+    ASSERT_TRUE(g_pInstructionTable->LoadCommandsFromDescriptor(
+        category, dllName, &kDescFixture));
+
+    const CInstructionTableEntry* byRef =
+        g_pInstructionTable->FindLastFriendOfName("DESCFILE READ");
+    ASSERT_NE(byRef, nullptr);
+    EXPECT_EQ(byRef->GetReturnParam(), 11u);
+    EXPECT_EQ(byRef->GetReturnParamPlace(), 2u);
+
+    const CInstructionTableEntry* plain =
+        g_pInstructionTable->FindLastFriendOfName("DESCFILE EXIST");
+    ASSERT_NE(plain, nullptr);
+    EXPECT_EQ(plain->GetReturnParam(), 1u);
+    EXPECT_EQ(plain->GetReturnParamPlace(), 0u);
+}
+
+TEST_F(InstructionTableTest, EarlierOverloadsAreNotReinsertedByLegacyLoad) {
+    static const DbpCommandDesc kOvl[] = {
+        {"MYOVL", "L", kDbpVoid, "", &DescStubInvoke, 0, 0},
+        {"MYOVL", "LL", kDbpVoid, "", &DescStubInvoke, 0, 0},
+        {"MYOVL", "LLL", kDbpVoid, "", &DescStubInvoke, 0, 0},
+    };
+    static const DbpPluginDescriptor kOvlDesc = {
+        DBP_PLUGIN_ABI_MAGIC, DBP_PLUGIN_ABI_VERSION, "OvlPlug", 1,
+        3, kOvl, nullptr, nullptr};
+
+    CInstructionTable table;
+    ASSERT_TRUE(table.LoadCommandsFromDescriptor("test", "OvlPlug.dll", &kOvlDesc));
+    // Legacy .rc entries for earlier overloads must be skipped, not re-inserted
+    // with mangled names.
+    ASSERT_TRUE(table.TurnStringIntoCommand("test", "OvlPlug.dll", "MYOVL%L%?Legacy1@@YAXH@Z"));
+    ASSERT_TRUE(table.TurnStringIntoCommand("test", "OvlPlug.dll", "MYOVL%LL%?Legacy2@@YAXHH@Z"));
+
+    CInstructionTableEntry* entry = table.FindReservedFunction("MYOVL");
+    CInstructionTableEntry* last = table.FindLastFriendOfName("MYOVL");
+    ASSERT_NE(entry, nullptr);
+    ASSERT_NE(last, nullptr);
+    int count = 0;
+    for (CInstructionTableEntry* it = entry; it != nullptr; it = it->GetNext()) {
+        ++count;
+        ASSERT_NE(it->GetDecoratedName(), nullptr);
+        const std::string dec = it->GetDecoratedName()->GetStr();
+        EXPECT_EQ(dec.rfind("DBP1:OvlPlug:MYOVL:", 0), 0u) << dec;
+        if (it == last) break;
+    }
+    EXPECT_EQ(count, 3);
+}
+
+// Null descriptor, null DLL name, and empty plugin name are all rejected.
+TEST_F(InstructionTableTest, LoadCommandsFromDescriptorRejectsBadInput) {
+    char category[] = "file";
+    char dllName[]  = "DBProFile.dll";
+
+    EXPECT_FALSE(g_pInstructionTable->LoadCommandsFromDescriptor(category, dllName, nullptr));
+    EXPECT_FALSE(g_pInstructionTable->LoadCommandsFromDescriptor(category, nullptr, &kDescFixture));
+
+    DbpPluginDescriptor bad = kDescFixture;
+    bad.magic = 0;
+    EXPECT_FALSE(g_pInstructionTable->LoadCommandsFromDescriptor(category, dllName, &bad));
+}
+
+namespace {
+
+// Absolute path of a plugin DLL next to the test binary: immune to
+// whatever working directory earlier tests left behind.
+std::string TestPluginsDirFile(const char* dllName) {
+    char exePath[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+    std::string dir(exePath);
+    const size_t slash = dir.find_last_of("\\/");
+    if (slash != std::string::npos) dir.resize(slash);
+    return dir + "\\plugins\\" + dllName;
+}
+
+std::vector<char> NulTerminated(const std::string& s) {
+    std::vector<char> v(s.begin(), s.end());
+    v.push_back('\0');
+    return v;
+}
+
+const char* DecoratedOf(const CInstructionTableEntry* entry) {
+    return (entry != nullptr && entry->GetDecoratedName() != nullptr)
+        ? entry->GetDecoratedName()->GetStr() : nullptr;
+}
+
+} // namespace
+
+// --- Slice 20/21: gated try-v1-first ---------------------------------------
+//
+// Each test below owns a FRESH CInstructionTable (cold, like production
+// startup) instead of the shared global: first-wins duplicate tolerance
+// makes any shared-table observation order-dependent, while a cold table
+// mirrors exactly one production LoadCommandsFromDLL call. Default OFF
+// keeps every golden byte-identical; gate ON overlays canonical tokens
+// for the thunk-compatible subset while legacy still serves the rest.
+TEST_F(InstructionTableTest, V1GateDefaultsOffAndLegacyPathServesMigratedDll) {
+    CInstructionTable table;
+    EXPECT_FALSE(table.IsTryV1DescriptorsFirst());
+
+    const std::string dll = TestPluginsDirFile("DBProFileDebug.dll");
+    ASSERT_TRUE(std::filesystem::exists(dll)) << dll;
+    char category[] = "file";
+
+    std::vector<char> path = NulTerminated(dll);
+    ASSERT_TRUE(table.LoadCommandsFromDLL(category, path.data()));
+    EXPECT_STREQ(DecoratedOf(table.FindLastFriendOfName("CLOSE FILE")),
+                 "?CloseFile@@YAXH@Z");
+    EXPECT_STREQ(DecoratedOf(table.FindLastFriendOfName("READ BYTE")),
+                 "?ReadByte@@YAHH@Z");
+}
+
+TEST_F(InstructionTableTest, GatedLoadStoresCanonicalTokenForMigratedDll) {
+    CInstructionTable table;
+    table.SetTryV1DescriptorsFirst(true);
+    const std::string dll = TestPluginsDirFile("DBProSystemDebug.dll");
+    ASSERT_TRUE(std::filesystem::exists(dll)) << dll;
+    char category[] = "system";
+
+    // Production flow in one call: probe registers the token first, the
+    // legacy pass then runs and must NOT clobber it (identical-skip).
+    std::vector<char> path = NulTerminated(dll);
+    ASSERT_TRUE(table.LoadCommandsFromDLL(category, path.data()));
+    EXPECT_STREQ(DecoratedOf(table.FindLastFriendOfName("DISABLE ESCAPEKEY")),
+                 "DBP1:System:DISABLE ESCAPEKEY::V");
+}
+
+TEST_F(InstructionTableTest, ProbeHitsMigratedDllAndMissesOtherwise) {
+    CInstructionTable table;
+    char category[] = "file";
+    const std::string dll = TestPluginsDirFile("DBProFileDebug.dll");
+    ASSERT_TRUE(std::filesystem::exists(dll)) << dll;
+    std::vector<char> path = NulTerminated(dll);
+    EXPECT_TRUE(table.TryLoadCommandsFromDescriptor(category, path.data()));
+
+    char missing[] = "Z:\\no-such-dir\\no-such-plugin.dll";
+    EXPECT_FALSE(table.TryLoadCommandsFromDescriptor(category, missing));
+}
+
+// Slice 21 (RED): the probe is selective — a thunk-incompatible command
+// (READ BYTE is by-ref: kDbpFlagByRefOut) must NEVER gain a canonical
+// token. Tokenizing unthunkable commands would turn working programs
+// into boot errors, so the legacy spelling stays the only registration
+// for such commands while compatible siblings take tokens.
+TEST_F(InstructionTableTest, ProbeLeavesIncompatibleCommandsOnLegacySpelling) {
+    CInstructionTable table;
+    table.SetTryV1DescriptorsFirst(true);
+    char category[] = "file";
+    const std::string dll = TestPluginsDirFile("DBProFileDebug.dll");
+    ASSERT_TRUE(std::filesystem::exists(dll)) << dll;
+    std::vector<char> path = NulTerminated(dll);
+    // One production-order call: probe registers tokens first, the legacy
+    // pass then fills the rest without clobbering (identical-skip).
+    ASSERT_TRUE(table.LoadCommandsFromDLL(category, path.data()));
+
+    EXPECT_STREQ(DecoratedOf(table.FindLastFriendOfName("READ BYTE")),
+                 "?ReadByte@@YAHH@Z");
+    EXPECT_STREQ(DecoratedOf(table.FindLastFriendOfName("CLOSE FILE")),
+                 "DBP1:File:CLOSE FILE:L:V");
 }

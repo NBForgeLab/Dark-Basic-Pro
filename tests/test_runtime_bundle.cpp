@@ -19,28 +19,40 @@ namespace {
 
 void WriteCoreFixture(const std::filesystem::path& path,
                       const bool withStructurePatterns,
-                      const bool completeLifecycle = true) {
+                      const bool completeLifecycle = true,
+                      const bool usePlainNames = false) {
     // The SDK runtime is native x64, so the fixture emits a PE32+ image whose
     // exports use the canonical x64 mangled names - no legacy 32-bit spellings.
+    // With usePlainNames, the v1 undecorated surface is emitted instead.
+    const auto named = [usePlainNames](const char* mangled, const char* plain) {
+        return usePlainNames ? plain : mangled;
+    };
     std::vector<std::string> exports{
-        "?PassCmdLineHandlerPtr@@YAXPEAX@Z",
-        "?PassErrorHandlerPtr@@YAXPEAX@Z",
-        "?PassEscapePtr@@YAXPEAX@Z",
-        "?PassBreakOutPtr@@YAXPEAX@Z",
-        "?PassDataStatementPtr@@YAXPEAD0@Z"};
+        named("?PassCmdLineHandlerPtr@@YAXPEAX@Z", "DbpCore_PassCmdLineHandlerPtr"),
+        named("?PassErrorHandlerPtr@@YAXPEAX@Z", "DbpCore_PassErrorHandlerPtr"),
+        named("?PassEscapePtr@@YAXPEAX@Z", "DbpCore_PassEscapePtr"),
+        named("?PassBreakOutPtr@@YAXPEAX@Z", "DbpCore_PassBreakOutPtr"),
+        named("?PassDataStatementPtr@@YAXPEAD0@Z", "DbpCore_PassDataStatementPtr")};
     if (completeLifecycle) {
         const std::vector<std::string> lifecycle{
-            "?PassDLLs@@YAXXZ", "?ConstructDLLs@@YAXXZ",
-            "?GetGlobPtr@@YAPEAUGlobStruct@@XZ",
-            "?InitDisplay@@YAKKKKKPEAUHINSTANCE__@@PEAD@Z", "?CloseDisplay@@YAKXZ",
-            "?CreateVariableSpace@@YA_KK@Z", "?DeleteVariableSpace@@YAXXZ",
-            "?CreateDataSpace@@YA_KK@Z", "?DeleteDataSpace@@YAXXZ",
-            "?DeleteSingleVariableAllocation@@YAXPEA_K@Z", "?UnDimDD@@YA_K_K@Z",
-            "?Sync@@YAXXZ"};
+            named("?PassDLLs@@YAXXZ", "DbpCore_PassDLLs"),
+            named("?ConstructDLLs@@YAXXZ", "DbpCore_ConstructDLLs"),
+            named("?GetGlobPtr@@YAPEAUGlobStruct@@XZ", "DbpCore_GetGlobPtr"),
+            named("?InitDisplay@@YAKKKKKPEAUHINSTANCE__@@PEAD@Z", "DbpCore_InitDisplay"),
+            named("?CloseDisplay@@YAKXZ", "DbpCore_CloseDisplay"),
+            named("?CreateVariableSpace@@YA_KK@Z", "DbpCore_CreateVariableSpace"),
+            named("?DeleteVariableSpace@@YAXXZ", "DbpCore_DeleteVariableSpace"),
+            named("?CreateDataSpace@@YA_KK@Z", "DbpCore_CreateDataSpace"),
+            named("?DeleteDataSpace@@YAXXZ", "DbpCore_DeleteDataSpace"),
+            named("?DeleteSingleVariableAllocation@@YAXPEA_K@Z",
+                  "DbpCore_DeleteSingleVariableAllocation"),
+            named("?UnDimDD@@YA_K_K@Z", "DbpCore_UnDimDD"),
+            named("?Sync@@YAXXZ", "DbpCore_Sync")};
         exports.insert(exports.end(), lifecycle.begin(), lifecycle.end());
     }
     if (withStructurePatterns) {
-        exports.push_back("?PassStructurePatterns@@YAXPEAXK@Z");
+        exports.push_back(named("?PassStructurePatterns@@YAXPEAXK@Z",
+                                "DbpCore_PassStructurePatterns"));
     }
 
     std::vector<unsigned char> bytes(0x2000, 0);
@@ -89,13 +101,14 @@ void WriteCoreFixture(const std::filesystem::path& path,
 class TemporaryRuntimeBundle {
 public:
     explicit TemporaryRuntimeBundle(
-        const bool withStructurePatterns, const bool completeLifecycle = true) {
+        const bool withStructurePatterns, const bool completeLifecycle = true,
+        const bool usePlainNames = false) {
         const auto suffix = std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count());
         root_ = std::filesystem::temp_directory_path() /
             ("dbpro_runtime_bundle_" + suffix);
         WriteCoreFixture(root_ / "plugins" / "DBProCore.dll", withStructurePatterns,
-                         completeLifecycle);
+                         completeLifecycle, usePlainNames);
         std::filesystem::create_directories(root_ / "plugins-user");
         std::filesystem::create_directories(root_ / "plugins-licensed");
         std::filesystem::create_directories(root_ / "effects");
@@ -292,4 +305,20 @@ TEST(RuntimeBundleResolverTest, RejectsIncompleteCoreLifecycleContract) {
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, RuntimeErrorCode::MissingCapability);
     EXPECT_EQ(result.error().capability, RuntimeCapability::CoreBootstrapV1);
+}
+
+TEST(RuntimeBundleResolverTest, AcceptsPlainNamedCoreRuntime) {
+    TemporaryRuntimeBundle bundle(true, true, true);
+
+    const auto result = RuntimeBundleResolver::Resolve(
+        RuntimeSelection{bundle.root(), "C:/unused/compiler/bin"},
+        DeriveProgramRuntimeRequirements(1));
+
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    EXPECT_NE(result.value().capabilities.count(
+                  RuntimeCapability::CoreBootstrapV1),
+              0u);
+    EXPECT_NE(result.value().capabilities.count(
+                  RuntimeCapability::CoreStructurePatternsV1),
+              0u);
 }

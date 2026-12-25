@@ -33,6 +33,8 @@ typedef void (*PFN_WriteMemblockDWord)(int, int, DWORD);
 typedef DWORD (*PFN_ReadMemblockDWord)(int, int);
 typedef void (*PFN_WriteMemblockFloat)(int, int, float);
 typedef DWORD (*PFN_ReadMemblockFloat)(int, int);
+typedef void (*PFN_CreateMemblockFromArray)(int, DWORD_PTR);
+typedef void (*PFN_CreateArrayFromMemblock)(DWORD_PTR, int);
 
 typedef const DBP_DiagnosticContext* (*PFN_GetLastDiagnosticContext)(void);
 typedef void (*PFN_ClearLastDiagnosticContext)(void);
@@ -63,6 +65,8 @@ protected:
     PFN_ReadMemblockDWord pReadMemblockDWord = nullptr;
     PFN_WriteMemblockFloat pWriteMemblockFloat = nullptr;
     PFN_ReadMemblockFloat pReadMemblockFloat = nullptr;
+    PFN_CreateMemblockFromArray pCreateMemblockFromArray = nullptr;
+    PFN_CreateArrayFromMemblock pCreateArrayFromMemblock = nullptr;
 
     PFN_GetLastDiagnosticContext pGetLastDiagnosticContext = nullptr;
     PFN_ClearLastDiagnosticContext pClearLastDiagnosticContext = nullptr;
@@ -94,6 +98,8 @@ protected:
         pReadMemblockDWord = (PFN_ReadMemblockDWord)GetProcAddress(hMod, "?ReadMemblockDWord@@YAKHH@Z");
         pWriteMemblockFloat = (PFN_WriteMemblockFloat)GetProcAddress(hMod, "?WriteMemblockFloat@@YAXHHM@Z");
         pReadMemblockFloat = (PFN_ReadMemblockFloat)GetProcAddress(hMod, "?ReadMemblockFloat@@YAKHH@Z");
+        pCreateMemblockFromArray = (PFN_CreateMemblockFromArray)GetProcAddress(hMod, "?CreateMemblockFromArray@@YAXH_K@Z");
+        pCreateArrayFromMemblock = (PFN_CreateArrayFromMemblock)GetProcAddress(hMod, "?CreateArrayFromMemblock@@YAX_KH@Z");
 
         pGetLastDiagnosticContext = (PFN_GetLastDiagnosticContext)GetProcAddress(hMod, "?GetLastDiagnosticContext@@YAPEBUDBP_DiagnosticContext@@XZ");
         pClearLastDiagnosticContext = (PFN_ClearLastDiagnosticContext)GetProcAddress(hMod, "?ClearLastDiagnosticContext@@YAXXZ");
@@ -354,5 +360,127 @@ TEST_F(MemblocksPluginFixture, Diagnostics_ByteAndWordValueRangeValidation) {
     pWriteMemblockWord(1, 0, -1);
     EXPECT_EQ(m_TestErrorHandler.dwErrorCode, static_cast<DWORD>(RUNTIMEERROR_MEMBLOCKNOTAWORD));
 
+    pDeleteMemblock(1);
+}
+
+namespace {
+#pragma pack(push, 4)
+struct TestArrayHeader {
+    uint32_t dimensions[9];
+    uint32_t magic;
+    uint32_t size;
+    uint32_t itemSize;
+    uint32_t typeId;
+    uint32_t cursor;
+};
+#pragma pack(pop)
+static_assert(sizeof(TestArrayHeader) == 56);
+static constexpr uint32_t kTestArrayMagic = 0xDB574152u;
+
+struct ScopedFakeArray {
+    std::vector<char> storage;
+    DWORD_PTR handle = 0;
+
+    ScopedFakeArray(uint32_t count, uint32_t itemSize, uint32_t typeId, uint32_t magic = kTestArrayMagic)
+        : storage(sizeof(TestArrayHeader) + static_cast<size_t>(count) * itemSize, 0) {
+        auto* hdr = reinterpret_cast<TestArrayHeader*>(storage.data());
+        hdr->dimensions[0] = count;
+        hdr->magic = magic;
+        hdr->size = count;
+        hdr->itemSize = itemSize;
+        hdr->typeId = typeId;
+        handle = reinterpret_cast<DWORD_PTR>(storage.data() + sizeof(TestArrayHeader));
+    }
+};
+} // namespace
+
+TEST_F(MemblocksPluginFixture, CreateMemblockFromArrayAndRoundTripIntArray) {
+    ASSERT_NE(pCreateMemblockFromArray, nullptr);
+    ASSERT_NE(pCreateArrayFromMemblock, nullptr);
+
+    ScopedFakeArray src(4, 4, 1);
+    auto* srcInts = reinterpret_cast<uint32_t*>(src.handle);
+    srcInts[0] = 11;
+    srcInts[1] = 22;
+    srcInts[2] = 33;
+    srcInts[3] = 44;
+
+    // Pre-populate slot 1 so CreateMemblockFromArray must replace it cleanly without leak
+    pMakeMemblock(1, 8);
+    m_TestErrorHandler.dwErrorCode = 0;
+    pCreateMemblockFromArray(1, src.handle);
+    EXPECT_EQ(m_TestErrorHandler.dwErrorCode, 0U);
+    EXPECT_EQ(pGetMemblockSize(1), 16);
+
+    ScopedFakeArray dst(4, 4, 1);
+    m_TestErrorHandler.dwErrorCode = 0;
+    pCreateArrayFromMemblock(dst.handle, 1);
+    EXPECT_EQ(m_TestErrorHandler.dwErrorCode, 0U);
+
+    auto* dstInts = reinterpret_cast<uint32_t*>(dst.handle);
+    EXPECT_EQ(dstInts[0], 11U);
+    EXPECT_EQ(dstInts[1], 22U);
+    EXPECT_EQ(dstInts[2], 33U);
+    EXPECT_EQ(dstInts[3], 44U);
+
+    pDeleteMemblock(1);
+}
+
+TEST_F(MemblocksPluginFixture, CreateArrayFromMemblockRejectsSizeMismatchAndDeletedBlock) {
+    ASSERT_NE(pCreateArrayFromMemblock, nullptr);
+
+    // Mismatched memblock size (48 bytes vs 4 * 24 = 96 bytes) must error and leave dst untouched
+    ScopedFakeArray dst(4, 24, 1);
+    memset(reinterpret_cast<void*>(dst.handle), 0x5A, 96);
+    pMakeMemblock(1, 48);
+    m_TestErrorHandler.dwErrorCode = 0;
+    pCreateArrayFromMemblock(dst.handle, 1);
+    EXPECT_EQ(m_TestErrorHandler.dwErrorCode, static_cast<DWORD>(RUNTIMEERROR_MEMBLOCKSIZEINVALID));
+    EXPECT_EQ(*reinterpret_cast<uint8_t*>(dst.handle), 0x5A);
+
+    // Oversized memblock (128 vs 96) must also be rejected
+    pDeleteMemblock(1);
+    pMakeMemblock(1, 128);
+    m_TestErrorHandler.dwErrorCode = 0;
+    pCreateArrayFromMemblock(dst.handle, 1);
+    EXPECT_EQ(m_TestErrorHandler.dwErrorCode, static_cast<DWORD>(RUNTIMEERROR_MEMBLOCKSIZEINVALID));
+
+    // DeleteMemblock must zero slot size and subsequent CreateArrayFromMemblock must fail
+    pDeleteMemblock(1);
+    m_TestErrorHandler.dwErrorCode = 0;
+    pCreateArrayFromMemblock(dst.handle, 1);
+    EXPECT_EQ(m_TestErrorHandler.dwErrorCode, static_cast<DWORD>(RUNTIMEERROR_MEMBLOCKNOTEXIST));
+}
+
+TEST_F(MemblocksPluginFixture, CreateArrayFromMemblockRejectsStringArrayOverflowAndBadMagic) {
+    ASSERT_NE(pCreateArrayFromMemblock, nullptr);
+
+    // String array (typeId == 2) must be rejected even when byte count matches
+    ScopedFakeArray strArr(2, sizeof(uintptr_t), 2);
+    pMakeMemblock(1, static_cast<int>(2 * sizeof(uintptr_t)));
+    m_TestErrorHandler.dwErrorCode = 0;
+    pCreateArrayFromMemblock(strArr.handle, 1);
+    EXPECT_EQ(m_TestErrorHandler.dwErrorCode, static_cast<DWORD>(RUNTIMEERROR_ARRAYTYPEINVALID));
+    pDeleteMemblock(1);
+
+    // Overflow in size * itemSize must be rejected cleanly
+    std::vector<char> hdrOnly(sizeof(TestArrayHeader), 0);
+    auto* hdr = reinterpret_cast<TestArrayHeader*>(hdrOnly.data());
+    hdr->magic = kTestArrayMagic;
+    hdr->size = 0x40000001u;
+    hdr->itemSize = 8u;
+    hdr->typeId = 1u;
+    pMakeMemblock(1, 16);
+    m_TestErrorHandler.dwErrorCode = 0;
+    pCreateArrayFromMemblock(reinterpret_cast<DWORD_PTR>(hdrOnly.data() + sizeof(TestArrayHeader)), 1);
+    EXPECT_EQ(m_TestErrorHandler.dwErrorCode, static_cast<DWORD>(RUNTIMEERROR_MEMBLOCKSIZEINVALID));
+    pDeleteMemblock(1);
+
+    // Invalid array magic must be rejected
+    ScopedFakeArray badArr(2, 4, 1, 0x12345678u);
+    pMakeMemblock(1, 8);
+    m_TestErrorHandler.dwErrorCode = 0;
+    pCreateArrayFromMemblock(badArr.handle, 1);
+    EXPECT_EQ(m_TestErrorHandler.dwErrorCode, static_cast<DWORD>(RUNTIMEERROR_INVALIDARRAY));
     pDeleteMemblock(1);
 }

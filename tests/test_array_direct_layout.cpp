@@ -435,3 +435,192 @@ TEST(ArrayDirectLayoutTest, HeaderIsExactly56BytesBeforeHandle) {
 
 	TestDeleteArray(handle);
 }
+
+// ============================================================
+// Real DBProCore.dll integration tests (regression coverage for 092aebc)
+// ============================================================
+namespace {
+
+class DBProCoreArrayFixture : public ::testing::Test {
+protected:
+	using PFN_PassStructurePatterns = void (*)(LPVOID, DWORD);
+	using PFN_CreateSingleString = void (*)(DWORD_PTR*, DWORD);
+	using PFN_DimDDD = DWORD_PTR (*)(DWORD_PTR, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
+	using PFN_ReDimCore = DWORD_PTR (*)(DWORD_PTR, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
+	using PFN_UnDimDD = DWORD_PTR (*)(DWORD_PTR);
+	using PFN_FreeStringsFromArray = void (*)(DWORD_PTR);
+	using PFN_DeleteArray = void (*)(DWORD_PTR);
+	using PFN_ArrayDeleteElement = void (*)(DWORD_PTR, int);
+
+	HMODULE hCore = nullptr;
+	PFN_PassStructurePatterns pPassStructurePatterns = nullptr;
+	PFN_CreateSingleString pCreateSingleString = nullptr;
+	PFN_DimDDD pDimDDD = nullptr;
+	PFN_ReDimCore pReDimCore = nullptr;
+	PFN_UnDimDD pUnDimDD = nullptr;
+	PFN_FreeStringsFromArray pFreeStringsFromArray = nullptr;
+	PFN_DeleteArray pDeleteArray = nullptr;
+	PFN_ArrayDeleteElement pArrayDeleteElement = nullptr;
+
+	void SetUp() override {
+		hCore = LoadLibraryA("plugins/DBProCore.dll");
+		if (!hCore) {
+			hCore = LoadLibraryA("DBProCore.dll");
+		}
+		ASSERT_NE(hCore, nullptr) << "Failed to load DBProCore.dll";
+
+		pPassStructurePatterns = reinterpret_cast<PFN_PassStructurePatterns>(
+			GetProcAddress(hCore, "?PassStructurePatterns@@YAXPEAXK@Z"));
+		pCreateSingleString = reinterpret_cast<PFN_CreateSingleString>(
+			GetProcAddress(hCore, "?CreateSingleString@@YAXPEA_KK@Z"));
+		pDimDDD = reinterpret_cast<PFN_DimDDD>(
+			GetProcAddress(hCore, "?DimDDD@@YA_K_KKKKKKKKKKK@Z"));
+		pReDimCore = reinterpret_cast<PFN_ReDimCore>(
+			GetProcAddress(hCore, "?ReDimCore@@YA_K_KKKKKKKKKKK@Z"));
+		pUnDimDD = reinterpret_cast<PFN_UnDimDD>(
+			GetProcAddress(hCore, "?UnDimDD@@YA_K_K@Z"));
+		pFreeStringsFromArray = reinterpret_cast<PFN_FreeStringsFromArray>(
+			GetProcAddress(hCore, "?FreeStringsFromArray@@YAX_K@Z"));
+		pDeleteArray = reinterpret_cast<PFN_DeleteArray>(
+			GetProcAddress(hCore, "?DeleteArray@@YAX_K@Z"));
+		pArrayDeleteElement = reinterpret_cast<PFN_ArrayDeleteElement>(
+			GetProcAddress(hCore, "?ArrayDeleteElement@@YAX_KH@Z"));
+
+		ASSERT_NE(pPassStructurePatterns, nullptr);
+		ASSERT_NE(pCreateSingleString, nullptr);
+		ASSERT_NE(pDimDDD, nullptr);
+		ASSERT_NE(pReDimCore, nullptr);
+		ASSERT_NE(pUnDimDD, nullptr);
+		ASSERT_NE(pFreeStringsFromArray, nullptr);
+		ASSERT_NE(pDeleteArray, nullptr);
+		ASSERT_NE(pArrayDeleteElement, nullptr);
+	}
+
+	void TearDown() override {
+		if (pPassStructurePatterns) {
+			pPassStructurePatterns(nullptr, 0);
+		}
+		if (hCore) {
+			FreeLibrary(hCore);
+			hCore = nullptr;
+		}
+	}
+
+	DWORD_PTR AllocCoreString(const char* text) {
+		DWORD_PTR ptr = 0;
+		const size_t len = strlen(text);
+		pCreateSingleString(&ptr, static_cast<DWORD>(len));
+		if (ptr) {
+			memcpy(reinterpret_cast<char*>(ptr), text, len + 1);
+		}
+		return ptr;
+	}
+};
+
+} // namespace
+
+TEST_F(DBProCoreArrayFixture, FreeStringsFromArrayUsesX64EightByteUdtSlotStride) {
+	// Mirrors StructTable::CalculateSize on x64: { int a; int b; string s; }
+	// occupies 24 bytes with string s at byte offset 16, NOT offset 8.
+	static char kPattern[] = "TestUdt:9:LLS:";
+	pPassStructurePatterns(kPattern, static_cast<DWORD>(strlen(kPattern) + 1));
+
+	constexpr DWORD kItemSize = 24u;
+	constexpr DWORD kTypeId = 9u;
+	constexpr DWORD kTypeAndSize = kItemSize * 4096u + kTypeId;
+
+	const DWORD_PTR arr = pDimDDD(0, kTypeAndSize, 2, 0, 0, 0, 0, 0, 0, 0, 0);
+	ASSERT_NE(arr, 0u);
+	ASSERT_TRUE(IsValidArrayHandle(arr));
+
+	auto* base = reinterpret_cast<char*>(arr);
+	*reinterpret_cast<uint64_t*>(base + 0 * kItemSize + 0) = 0x0000000012345678ULL;
+	*reinterpret_cast<uint64_t*>(base + 0 * kItemSize + 8) = 0x0000000011223344ULL;
+	*reinterpret_cast<DWORD_PTR*>(base + 0 * kItemSize + 16) = AllocCoreString("elem0");
+
+	*reinterpret_cast<uint64_t*>(base + 2 * kItemSize + 8) = 0x0000000055667788ULL;
+	*reinterpret_cast<DWORD_PTR*>(base + 2 * kItemSize + 16) = AllocCoreString("elem2");
+
+	pFreeStringsFromArray(arr);
+
+	// Offset 16 strings must be cleared; offset 8 integer fields must remain intact.
+	EXPECT_EQ(*reinterpret_cast<uint64_t*>(base + 0 * kItemSize + 8), 0x0000000011223344ULL);
+	EXPECT_EQ(*reinterpret_cast<DWORD_PTR*>(base + 0 * kItemSize + 16), 0u);
+	EXPECT_EQ(*reinterpret_cast<DWORD_PTR*>(base + 1 * kItemSize + 16), 0u);
+	EXPECT_EQ(*reinterpret_cast<uint64_t*>(base + 2 * kItemSize + 8), 0x0000000055667788ULL);
+	EXPECT_EQ(*reinterpret_cast<DWORD_PTR*>(base + 2 * kItemSize + 16), 0u);
+
+	pDeleteArray(arr);
+}
+
+TEST_F(DBProCoreArrayFixture, ReDimCoreShrinksStringAndUdtArraysAndPreservesHead) {
+	static char kPattern[] = "TestUdt:9:LLS:";
+	pPassStructurePatterns(kPattern, static_cast<DWORD>(strlen(kPattern) + 1));
+
+	// 1. String array shrink (5 -> 2)
+	constexpr DWORD kStrTypeAndSize = 8u * 4096u + 2u;
+	DWORD_PTR strArr = pDimDDD(0, kStrTypeAndSize, 4, 0, 0, 0, 0, 0, 0, 0, 0);
+	ASSERT_NE(strArr, 0u);
+	auto* strSlots = reinterpret_cast<DWORD_PTR*>(strArr);
+	strSlots[0] = AllocCoreString("zero");
+	strSlots[1] = AllocCoreString("one");
+	strSlots[2] = AllocCoreString("two_drop");
+	strSlots[3] = AllocCoreString("three_drop");
+	strSlots[4] = AllocCoreString("four_drop");
+
+	strArr = pReDimCore(strArr, kStrTypeAndSize, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+	ASSERT_NE(strArr, 0u);
+	auto* strHdr = GetArrayHeader(strArr);
+	EXPECT_EQ(strHdr->size, 2u);
+	EXPECT_EQ(strHdr->dimensions[0], 2u);
+	strSlots = reinterpret_cast<DWORD_PTR*>(strArr);
+	EXPECT_STREQ(reinterpret_cast<const char*>(strSlots[0]), "zero");
+	EXPECT_STREQ(reinterpret_cast<const char*>(strSlots[1]), "one");
+	EXPECT_EQ(pUnDimDD(strArr), 0u);
+
+	// 2. UDT string array shrink (4 -> 2)
+	constexpr DWORD kUdtItemSize = 24u;
+	constexpr DWORD kUdtTypeAndSize = kUdtItemSize * 4096u + 9u;
+	DWORD_PTR udtArr = pDimDDD(0, kUdtTypeAndSize, 3, 0, 0, 0, 0, 0, 0, 0, 0);
+	ASSERT_NE(udtArr, 0u);
+	auto* udtBase = reinterpret_cast<char*>(udtArr);
+	*reinterpret_cast<DWORD_PTR*>(udtBase + 0 * kUdtItemSize + 16) = AllocCoreString("u0");
+	*reinterpret_cast<DWORD_PTR*>(udtBase + 1 * kUdtItemSize + 16) = AllocCoreString("u1");
+	*reinterpret_cast<DWORD_PTR*>(udtBase + 2 * kUdtItemSize + 16) = AllocCoreString("u2_drop");
+	*reinterpret_cast<DWORD_PTR*>(udtBase + 3 * kUdtItemSize + 16) = AllocCoreString("u3_drop");
+
+	udtArr = pReDimCore(udtArr, kUdtTypeAndSize, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+	ASSERT_NE(udtArr, 0u);
+	EXPECT_EQ(GetArrayHeader(udtArr)->size, 2u);
+	udtBase = reinterpret_cast<char*>(udtArr);
+	EXPECT_STREQ(*reinterpret_cast<const char**>(udtBase + 0 * kUdtItemSize + 16), "u0");
+	EXPECT_STREQ(*reinterpret_cast<const char**>(udtBase + 1 * kUdtItemSize + 16), "u1");
+	EXPECT_EQ(pUnDimDD(udtArr), 0u);
+}
+
+TEST_F(DBProCoreArrayFixture, ReDimCoreTypeMismatchReturnsZeroAndDimDDDReallocates) {
+	static char kPattern[] = "TestUdt:9:LLS:";
+	pPassStructurePatterns(kPattern, static_cast<DWORD>(strlen(kPattern) + 1));
+
+	constexpr DWORD kUdtTypeAndSize = 24u * 4096u + 9u;
+	constexpr DWORD kStrTypeAndSize = 8u * 4096u + 2u;
+
+	const DWORD_PTR udtArr = pDimDDD(0, kUdtTypeAndSize, 3, 0, 0, 0, 0, 0, 0, 0, 0);
+	ASSERT_NE(udtArr, 0u);
+	auto* udtBase = reinterpret_cast<char*>(udtArr);
+	*reinterpret_cast<DWORD_PTR*>(udtBase + 16) = AllocCoreString("stale_udt_str");
+
+	// Direct ReDimCore with mismatched type must return 0 instead of leaking old handle
+	EXPECT_EQ(pReDimCore(udtArr, kStrTypeAndSize, 4, 0, 0, 0, 0, 0, 0, 0, 0), 0u);
+
+	// DimDDD must discard the mismatched array (freeing its strings) and return a fresh type-2 array
+	const DWORD_PTR newArr = pDimDDD(udtArr, kStrTypeAndSize, 4, 0, 0, 0, 0, 0, 0, 0, 0);
+	ASSERT_NE(newArr, 0u);
+	auto* newHdr = GetArrayHeader(newArr);
+	EXPECT_EQ(newHdr->typeId, 2u);
+	EXPECT_EQ(newHdr->itemSize, 8u);
+	EXPECT_EQ(newHdr->size, 5u);
+	EXPECT_EQ(newHdr->dimensions[0], 5u);
+
+	EXPECT_EQ(pUnDimDD(newArr), 0u);
+}
