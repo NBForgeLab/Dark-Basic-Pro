@@ -23,6 +23,14 @@ bool IsArrayHandleToken(const CStr* pP) noexcept
 	const bool isRbp = (p.size() > 1 && p[1] == ':');
 	return isRbp ? (p.size() > 2 && p[2] == '&') : (p.size() > 1 && p[1] == '&');
 }
+
+// Boolean (4), Byte (5), and Word (6) loads write only AL/AX, leaving stale
+// upper bits in RAX unless cleared first (covers scalar/array/indirect codes).
+bool IsSubDwordScalarType(uint32_t dwTypeValue) noexcept
+{
+	const uint32_t base = (dwTypeValue < 1000u) ? (dwTypeValue % 100u) : dwTypeValue;
+	return base == 4u || base == 5u || base == 6u;
+}
 } // namespace
 
 uint32_t CTaskEmitter::DetermineASMCall(uint32_t dwASMCodeAsAByte, uint32_t dwTypeValue) const noexcept
@@ -218,20 +226,16 @@ void CTaskEmitter::WriteASMARRtoRAX(CASMWriter* pASMWriter, [[maybe_unused]] uin
 					dwCorrectASMCode1=pASMWriter->DetermineASMCallForREL(static_cast<uint32_t>(ASMOp::MOVRCXRAXOFF1),dwPType);
 					dwCorrectASMCode2=pASMWriter->DetermineASMCallForREL(static_cast<uint32_t>(ASMOp::MOVRAXRCX1),dwPType);
 					pASMWriter->WriteASMLine(dwCorrectASMCode1, pOffset1Str->GetStr());
+					if (IsSubDwordScalarType(dwPType))
+						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::XORRAXRAX), "");
 					pASMWriter->WriteASMLine(dwCorrectASMCode2, "");
 					break;
 	}
 
 	if(pASMWriter->GetArrayCheckFlag())
 	{
-		int iLeapSize = 10;
-		if(g_DebugInfo.DebugModeOn())
-			iLeapSize+=51;
-		else
-			iLeapSize+=26;
-
-		const std::string leapString = std::to_string(iLeapSize);
-		pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::JMP), const_cast<LPSTR>(leapString.c_str()));
+		// Skip the bounds-error handler using a leap marker (no hardcoded x86 byte counts).
+		pASMWriter->WriteASMLeapMarkerJump(static_cast<uint32_t>(ASMOp::JMP), 7);
 
 		pASMWriter->WriteASMLeapMarkerEnd(1);
 		pASMWriter->WriteASMLeapMarkerEnd(2);
@@ -239,6 +243,7 @@ void CTaskEmitter::WriteASMARRtoRAX(CASMWriter* pASMWriter, [[maybe_unused]] uin
 
 		pASMWriter->WriteASMLine2(static_cast<uint32_t>(ASMOp::MOVMEMIMM4), "@$_ERR_", "118");
 		pASMWriter->WriteASMTaskCoreP2(pASMWriter->m_dwLineNumber, static_cast<uint32_t>(ASMTask::RuntimeErrorHook), nullptr, 0, nullptr, 0);
+		pASMWriter->WriteASMLeapMarkerEnd(7);
 	}
 }
 
@@ -298,6 +303,8 @@ void CTaskEmitter::WriteASMXtoRAX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 				default:
 							dwCorrectASMCode=DetermineASMCall(static_cast<uint32_t>(ASMOp::MOVRAXIMM1),dwPType);
 							dwIMMSize=dwCorrectASMCode-static_cast<uint32_t>(ASMOp::MOVRAXIMM1);
+							if (IsSubDwordScalarType(dwPType))
+								pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::XORRAXRAX), "");
 							pASMWriter->WriteASMLine2IMM(dwCorrectASMCode, nullptr, pdword1Str->GetStr(), dwIMMSize);
 							break;
 			}
@@ -324,6 +331,8 @@ void CTaskEmitter::WriteASMXtoRAX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 
 					default:
 						dwCorrectASMCode=DetermineASMCallWide(static_cast<uint32_t>(ASMOp::MOVRAXMEM1),dwPType);
+						if (IsSubDwordScalarType(dwPType))
+							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::XORRAXRAX), "");
 						pASMWriter->WriteASMLine(dwCorrectASMCode, pP->GetStr());
 						break;
 				}
@@ -352,6 +361,8 @@ void CTaskEmitter::WriteASMXtoRAX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 		
 					default:
 						dwCorrectASMCode=DetermineASMCallWide(static_cast<uint32_t>(ASMOp::MOVRAXRCXOFF1),dwPType);
+						if (IsSubDwordScalarType(dwPType))
+							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::XORRAXRAX), "");
 						pASMWriter->WriteASMLine(dwCorrectASMCode, pOffset1Str->GetStr());
 						break;
 				}
@@ -381,6 +392,8 @@ void CTaskEmitter::WriteASMXtoRAX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 
 					default:
 						dwCorrectASMCode=DetermineASMCallWide(static_cast<uint32_t>(ASMOp::MOVRAXRBP1),dwPType);
+						if (IsSubDwordScalarType(dwPType))
+							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::XORRAXRAX), "");
 						pASMWriter->WriteASMLine(dwCorrectASMCode, (pP->GetStr()+2));	
 						break;
 				}
@@ -411,6 +424,8 @@ void CTaskEmitter::WriteASMXtoRAX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 
 					default:
 						dwCorrectASMCode=DetermineASMCallWide(static_cast<uint32_t>(ASMOp::MOVRAXRBP1),dwPType);
+						if (IsSubDwordScalarType(dwPType))
+							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::XORRAXRAX), "");
 						pASMWriter->WriteASMLine(dwCorrectASMCode, pOffset1Str->GetStr());	
 						break;
 				}
@@ -516,14 +531,8 @@ void CTaskEmitter::WriteASMRAXtoARR(CASMWriter* pASMWriter, [[maybe_unused]] uin
 
 	if(pASMWriter->GetArrayCheckFlag())
 	{
-		int iLeapSize = 10;
-		if(g_DebugInfo.DebugModeOn())
-			iLeapSize+=51;
-		else
-			iLeapSize+=26;
-
-		const std::string leapString = std::to_string(iLeapSize);
-		pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::JMP), const_cast<LPSTR>(leapString.c_str()));
+		// Skip the bounds-error handler using a leap marker (no hardcoded x86 byte counts).
+		pASMWriter->WriteASMLeapMarkerJump(static_cast<uint32_t>(ASMOp::JMP), 7);
 
 		pASMWriter->WriteASMLeapMarkerEnd(1);
 		pASMWriter->WriteASMLeapMarkerEnd(2);
@@ -531,6 +540,7 @@ void CTaskEmitter::WriteASMRAXtoARR(CASMWriter* pASMWriter, [[maybe_unused]] uin
 
 		pASMWriter->WriteASMLine2(static_cast<uint32_t>(ASMOp::MOVMEMIMM4), "@$_ERR_", "118");
 		pASMWriter->WriteASMTaskCoreP2(pASMWriter->m_dwLineNumber, static_cast<uint32_t>(ASMTask::RuntimeErrorHook), nullptr, 0, nullptr, 0);
+		pASMWriter->WriteASMLeapMarkerEnd(7);
 	}
 }
 

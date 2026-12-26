@@ -89,9 +89,9 @@ referenceCount=75
 6 MOV EAX IMM4 , 100
 6 MOV EBX IMM4 , 7
 6 CMP EBX 0
-6 JNE 22
+6 JNE LEAP
 6 MOV MEM IMM4 @$_ERR_, 119
-6 JMP 5
+6 JMP LEAP
 6 CDQ 
 6 IDIV EBX 
 6 MOV MEM EAX @$L0           ; DIV 
@@ -107,9 +107,9 @@ referenceCount=75
 7 MOV EAX IMM4 , 100
 7 MOV EBX IMM4 , 7
 7 CMP EBX 0
-7 JNE 22
+7 JNE LEAP
 7 MOV MEM IMM4 @$_ERR_, 119
-7 JMP 8
+7 JMP LEAP
 7 CDQ 
 7 IDIV EBX 
 7 MOV EAX EDX 
@@ -215,7 +215,7 @@ referenceCount=75
 416 slot=4 relEnd=420 label=22
 422 slot=8 relEnd=430 label=@$_ERR_
 433 slot=4 relEnd=437 label=119
-438 slot=4 relEnd=442 label=5
+438 slot=4 relEnd=442 label=3
 447 slot=8 relEnd=455 label=@$L0
 460 slot=8 relEnd=468 label=@$L0
 473 slot=8 relEnd=481 label=@w
@@ -226,7 +226,7 @@ referenceCount=75
 543 slot=4 relEnd=547 label=22
 549 slot=8 relEnd=557 label=@$_ERR_
 560 slot=4 relEnd=564 label=119
-565 slot=4 relEnd=569 label=8
+565 slot=4 relEnd=569 label=5
 576 slot=8 relEnd=584 label=@$L0
 589 slot=8 relEnd=597 label=@$L0
 602 slot=8 relEnd=610 label=@m

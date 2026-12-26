@@ -222,7 +222,7 @@ referenceCount=113
 14 POP RDX 
 14 ADD RAX RBX 8 
 14 MOV [RAX+A] ECX 0
-14 JMP 36
+14 JMP LEAP
 14 MOV MEM IMM4 @$_ERR_, 118
 14 MOV MEM IMM4 @$_SLN_, 14
 14 MOV EAX MEM @$_ERR_
@@ -264,7 +264,7 @@ referenceCount=113
 15 ADD RAX RBX 8 
 15 MOV ECX [RAX+A] 0
 15 MOV EAX ECX 
-15 JMP 36
+15 JMP LEAP
 15 MOV MEM IMM4 @$_ERR_, 118
 15 MOV MEM IMM4 @$_SLN_, 15
 15 MOV EAX MEM @$_ERR_
@@ -380,7 +380,7 @@ referenceCount=113
 1234 slot=8 relEnd=1242 label=@$D0
 1258 slot=4 relEnd=1262 label=38
 1270 slot=4 relEnd=1274 label=26
-1296 slot=4 relEnd=1300 label=36
+1296 slot=4 relEnd=1300 label=58
 1302 slot=8 relEnd=1310 label=@$_ERR_
 1313 slot=4 relEnd=1317 label=118
 1319 slot=8 relEnd=1327 label=@$_SLN_
@@ -400,7 +400,7 @@ referenceCount=113
 1486 slot=8 relEnd=1494 label=@$D0
 1510 slot=4 relEnd=1514 label=40
 1522 slot=4 relEnd=1526 label=28
-1550 slot=4 relEnd=1554 label=36
+1550 slot=4 relEnd=1554 label=58
 1556 slot=8 relEnd=1564 label=@$_ERR_
 1567 slot=4 relEnd=1571 label=118
 1573 slot=8 relEnd=1581 label=@$_SLN_

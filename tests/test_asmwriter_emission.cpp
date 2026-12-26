@@ -484,3 +484,113 @@ TEST_F(ASMWriterEmissionTest, EmitCommandCallAbiPreservesIndirectFloatAndExclude
     m_pWriter->ClearPendingCallArgs();
 }
 
+TEST_F(ASMWriterEmissionTest, EmitCommandCallAbiUsesDisp32ForTwentyStackSlots) {
+    // 20 slots -> dispSource for arg 1..4/5.. reaches 19*8=152 (>127 signed int8_t).
+    m_pWriter->ClearPendingCallArgs();
+    for (int i = 0; i < 20; ++i) {
+        m_pWriter->RecordPendingCallArg(1u, 1u);
+    }
+
+    const auto before = m_pWriter->GetCurrentMCPosition();
+    ASSERT_TRUE(m_pWriter->EmitCommandCallAbiSetup());
+    const auto after = m_pWriter->GetCurrentMCPosition();
+    const auto* code = reinterpret_cast<const unsigned char*>(
+        m_pWriter->GetMachineCodeBuffer().GetProgramStart()) + before;
+    const size_t len = after - before;
+
+    // arg 20 (slotIndex=0) is moved via mov r11, [r12+disp32] where disp32 = 152 (0x98).
+    // 4D 8B 9C 24 98 00 00 00
+    EXPECT_GE(FindBytes(code, len, {0x4Du, 0x8Bu, 0x9Cu, 0x24u, 0x98u, 0x00u, 0x00u, 0x00u}), 0)
+        << "dispSource >= 128 must use disp32 (4D 8B 9C 24 ...), not wrapped disp8";
+    // arg 5 (slotIndex=15) writes to [rsp+32] (disp8). arg 17 writes to [rsp+128] (0x80 -> disp32!).
+    // 4C 89 9C 24 80 00 00 00
+    EXPECT_GE(FindBytes(code, len, {0x4Cu, 0x89u, 0x9Cu, 0x24u, 0x80u, 0x00u, 0x00u, 0x00u}), 0)
+        << "dispDest >= 128 must use disp32 (4C 89 9C 24 ...), not wrapped disp8";
+
+    m_pWriter->ClearPendingCallArgs();
+}
+
+TEST_F(ASMWriterEmissionTest, SafeArrayBoundsHandlerUsesExactLeapMarkerNotHardcodedX86) {
+    m_pWriter->SetArrayCheckFlag(true);
+    CStr arr("@&safe");
+    CStr idx("1");
+    const auto refsBefore = m_pWriter->GetReferenceTracker().GetRefPointer();
+
+    m_pWriter->WriteASMXtoRAX(static_cast<DWORD>(ParamMode::MemArr), &arr, &idx, 101u, 0u);
+    const auto after = m_pWriter->GetCurrentMCPosition();
+    m_pWriter->SetArrayCheckFlag(false);
+
+    // The JMP over MOVMEMIMM4(@$_ERR_, 118) + RuntimeErrorHook must resolve to
+    // the exact x64 handler length (>= 58 bytes non-debug), never hardcoded 36.
+    const auto& records = m_pWriter->GetReferenceTracker().GetRecords();
+    bool foundExactSkip = false;
+    for (size_t i = refsBefore; i < records.size(); ++i) {
+        if (records[i].slotBytes == 4 && records[i].label != "0" &&
+            records[i].label.find("@") == std::string::npos &&
+            records[i].label.find("$") == std::string::npos) {
+            const long dist = std::strtol(records[i].label.c_str(), nullptr, 10);
+            if (dist >= 58 && records[i].relEnd + dist == after) {
+                foundExactSkip = true;
+            }
+        }
+    }
+    EXPECT_TRUE(foundExactSkip)
+        << "expected SafeArrays bounds JMP to land at end of emitted sequence (offset=" << after << ")";
+}
+
+TEST_F(ASMWriterEmissionTest, SubDwordLoadsEmitXorRaxZeroExtension) {
+    CStr b("@bvar");
+    const auto before = m_pWriter->GetCurrentMCPosition();
+    m_pWriter->WriteASMXtoRAX(static_cast<DWORD>(ParamMode::Mem), &b, nullptr, 5u, 0u);
+    const auto after = m_pWriter->GetCurrentMCPosition();
+    const auto* code = reinterpret_cast<const unsigned char*>(
+        m_pWriter->GetMachineCodeBuffer().GetProgramStart()) + before;
+    ASSERT_GE(after - before, 3u);
+    EXPECT_EQ(code[0], 0x48u);
+    EXPECT_EQ(code[1], 0x31u);
+    EXPECT_EQ(code[2], 0xC0u);
+}
+
+TEST_F(ASMWriterEmissionTest, DivByZeroSkipsExactX64LengthViaLeapMarkers) {
+    CStr a("@a");
+    CStr b("@b");
+    CStr r("@r");
+    const auto refsBefore = m_pWriter->GetReferenceTracker().GetRefPointer();
+    ASSERT_TRUE(m_pWriter->WriteASMTaskCore(
+        1u, static_cast<DWORD>(ASMTask::Div),
+        &a, nullptr, 1u, 0u,
+        &b, nullptr, 1u, 0u,
+        &r, nullptr, 1u, 0u));
+    const auto& records = m_pWriter->GetReferenceTracker().GetRecords();
+    std::vector<long> resolvedJumps;
+    for (size_t i = refsBefore; i < records.size(); ++i) {
+        if (records[i].slotBytes == 4 && records[i].label.find("@") == std::string::npos &&
+            records[i].label.find("$") == std::string::npos) {
+            resolvedJumps.push_back(std::strtol(records[i].label.c_str(), nullptr, 10));
+        }
+    }
+    // JNE skips MOVMEMIMM4 (17) + JMP (5) = 22 B; JMP skips CDQ (1) + IDIV EBX (2) = 3 B (not 5!).
+    // (Slot [1] is the literal error code 119 from MOVMEMIMM4 @$_ERR_, 119.)
+    ASSERT_GE(resolvedJumps.size(), 3u);
+    EXPECT_EQ(resolvedJumps[0], 22L);
+    EXPECT_EQ(resolvedJumps[1], 119L);
+    EXPECT_EQ(resolvedJumps[2], 3L);
+}
+
+TEST_F(ASMWriterEmissionTest, Parses64BitHexBinaryAndOctalLiteralsWithout32BitClamp) {
+    DWORD extra = 0;
+    const DWORD loHex = CStr("0x123456789ABCDEF0").GetDWORDRepresentation(9u, &extra);
+    EXPECT_EQ(loHex, 0x9ABCDEF0u);
+    EXPECT_EQ(extra, 0x12345678u);
+
+    extra = 0;
+    const DWORD loBin = CStr("%100000000000000000000000000000001").GetDWORDRepresentation(9u, &extra);
+    EXPECT_EQ(loBin, 0x00000001u);
+    EXPECT_EQ(extra, 0x00000001u);
+
+    extra = 0;
+    const DWORD loOct = CStr("0c40000000001").GetDWORDRepresentation(9u, &extra);
+    EXPECT_EQ(loOct, 0x00000001u);
+    EXPECT_EQ(extra, 0x00000001u);
+}
+

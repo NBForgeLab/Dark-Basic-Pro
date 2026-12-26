@@ -1494,33 +1494,44 @@ bool CASMWriter::EmitCommandCallAbiSetup()
 	// destinations never overlap, so copy from the deepest argument upward.
 	// R12 points at the top of the pushed argument block, so an argument's
 	// displacement from R12 is the bytes pushed after it, not before.
+	auto emitSibDisp = [this](std::uint8_t op0, std::uint8_t op1, std::uint8_t modrmDisp8, std::uint8_t sib, std::int32_t disp) {
+		m_machineCodeBuffer.WriteByte(op0);
+		m_machineCodeBuffer.WriteByte(op1);
+		if (disp >= -128 && disp <= 127)
+		{
+			m_machineCodeBuffer.WriteByte(modrmDisp8);
+			m_machineCodeBuffer.WriteByte(sib);
+			m_machineCodeBuffer.WriteByte(static_cast<std::int8_t>(disp));
+		}
+		else
+		{
+			// Upgrade mod=01 (disp8) -> mod=10 (disp32) so calls with >=17 stack
+			// slots (displacement >= 128) never wrap signed int8_t negative.
+			m_machineCodeBuffer.WriteByte(static_cast<std::uint8_t>((modrmDisp8 & 0x3Fu) | 0x80u));
+			m_machineCodeBuffer.WriteByte(sib);
+			m_machineCodeBuffer.WriteDWORD(static_cast<DWORD>(disp), 4);
+		}
+	};
+
 	const DWORD dwTotalSlots = m_pendingCallSlotCount;
 	for (DWORD i = 5; i <= nArgs; i++)
 	{
 		const DWORD argIndex = nArgs - i;
 		const PendingCallArg& arg = m_pendingCallArgs[argIndex];
-		const int dispSource = static_cast<int>(static_cast<std::int8_t>(8 * static_cast<int>(dwTotalSlots - arg.slotIndex - arg.slotCount)));
-		const int dispDest = static_cast<int>(static_cast<std::int8_t>(32 + 8 * static_cast<int>(i - 5)));
-		// mov r11, [r12+disp8]
-		m_machineCodeBuffer.WriteByte(0x4D);
-		m_machineCodeBuffer.WriteByte(0x8B);
-		m_machineCodeBuffer.WriteByte(0x5C);
-		m_machineCodeBuffer.WriteByte(0x24);
-		m_machineCodeBuffer.WriteByte(dispSource);
-		// mov [rsp+disp8], r11
-		m_machineCodeBuffer.WriteByte(0x4C);
-		m_machineCodeBuffer.WriteByte(0x89);
-		m_machineCodeBuffer.WriteByte(0x5C);
-		m_machineCodeBuffer.WriteByte(0x24);
-		m_machineCodeBuffer.WriteByte(dispDest);
+		const std::int32_t dispSource = static_cast<std::int32_t>(8u * (dwTotalSlots - arg.slotIndex - arg.slotCount));
+		const std::int32_t dispDest = static_cast<std::int32_t>(32u + 8u * (i - 5u));
+		// mov r11, [r12+disp]
+		emitSibDisp(0x4D, 0x8B, 0x5C, 0x24, dispSource);
+		// mov [rsp+disp], r11
+		emitSibDisp(0x4C, 0x89, 0x5C, 0x24, dispDest);
 	}
 
 	// Marshal arguments 1-4 into their ABI registers.
 	static constexpr std::uint8_t kRegLoad[4][3] = {
-		{ 0x49, 0x8B, 0x4C },  // mov rcx, [r12+disp8]
-		{ 0x49, 0x8B, 0x54 },  // mov rdx, [r12+disp8]
-		{ 0x4D, 0x8B, 0x44 },  // mov r8,  [r12+disp8]
-		{ 0x4D, 0x8B, 0x4C },  // mov r9,  [r12+disp8]
+		{ 0x49, 0x8B, 0x4C },  // mov rcx, [r12+disp]
+		{ 0x49, 0x8B, 0x54 },  // mov rdx, [r12+disp]
+		{ 0x4D, 0x8B, 0x44 },  // mov r8,  [r12+disp]
+		{ 0x4D, 0x8B, 0x4C },  // mov r9,  [r12+disp]
 	};
 	static constexpr std::uint8_t kXmmLow[4] = { 0xC0, 0xC8, 0xD0, 0xD8 };
 	for (DWORD i = 1; i <= nArgs && i <= 4; i++)
@@ -1528,25 +1539,17 @@ bool CASMWriter::EmitCommandCallAbiSetup()
 		const PendingCallArg& arg = m_pendingCallArgs[nArgs - i];
 		// R12 points at the top of the pushed argument block; the argument's
 		// distance from it is the slots pushed after it, not before.
-		const int disp = static_cast<int>(static_cast<std::int8_t>(8 * static_cast<int>(dwTotalSlots - arg.slotIndex - arg.slotCount)));
+		const std::int32_t disp = static_cast<std::int32_t>(8u * (dwTotalSlots - arg.slotIndex - arg.slotCount));
 		if (arg.kind == PendingCallArg::Kind::Integer)
 		{
 			const auto& enc = kRegLoad[i - 1];
-			m_machineCodeBuffer.WriteByte(enc[0]);
-			m_machineCodeBuffer.WriteByte(enc[1]);
-			m_machineCodeBuffer.WriteByte(enc[2]);
-			m_machineCodeBuffer.WriteByte(0x24);  // SIB: [r12+disp8]
-			m_machineCodeBuffer.WriteByte(disp);
+			emitSibDisp(enc[0], enc[1], enc[2], 0x24, disp);
 		}
 		else
 		{
-			// mov rax, [r12+disp8] — full 64-bit load; a float's bits live in
+			// mov rax, [r12+disp] — full 64-bit load; a float's bits live in
 			// the low 4 bytes, a double occupies the whole slot.
-			m_machineCodeBuffer.WriteByte(0x49);
-			m_machineCodeBuffer.WriteByte(0x8B);
-			m_machineCodeBuffer.WriteByte(0x44);
-			m_machineCodeBuffer.WriteByte(0x24);
-			m_machineCodeBuffer.WriteByte(disp);
+			emitSibDisp(0x49, 0x8B, 0x44, 0x24, disp);
 			// movd (float) / movq (double) xmmN, rax
 			m_machineCodeBuffer.WriteByte(0x66);
 			if (arg.kind == PendingCallArg::Kind::Double)
@@ -2325,23 +2328,22 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 						DWORD dwIMMSize=dwCorrectASMCode-static_cast<DWORD>(ASMOp::MOVRBXIMM1);
 						WriteASMLine2IMM(dwCorrectASMCode, nullptr, pP2->GetStr(), dwIMMSize);
 
-						// leefix - 250604 - u54 - avoid division by zero with RT error
+						// Avoid division by zero with RT error (leap markers avoid hardcoded x86 byte counts)
 						WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRBX4), "0", 2);
-						WriteASMLine(static_cast<DWORD>(ASMOp::JNE), "22");
+						WriteASMLeapMarkerJump(static_cast<DWORD>(ASMOp::JNE), 5);
 
 						// runtime error if not leaped over
 						WriteASMLine2(static_cast<DWORD>(ASMOp::MOVMEMIMM4), "@$_ERR_", "119");
-						if(dwTask==static_cast<DWORD>(ASMTask::Mod))
-							WriteASMLine(static_cast<DWORD>(ASMOp::JMP), "8");
-						else
-							WriteASMLine(static_cast<DWORD>(ASMOp::JMP), "5");
+						WriteASMLeapMarkerJump(static_cast<DWORD>(ASMOp::JMP), 6);
 
-					// actual division: sign-extend with the width-matched
-					// CBW/CWD/CDQ so it always pairs with the IDIV below
-					dwCorrectASMCode=DetermineASMCall(static_cast<DWORD>(ASMOp::SIGNEXTEND1),dwP1Type);
-					WriteASMLine(dwCorrectASMCode, "");
-					dwCorrectASMCode=DetermineASMCall(static_cast<DWORD>(ASMOp::DIVRAXRBX1),dwP1Type);
-					WriteASMLine(dwCorrectASMCode, "");
+						WriteASMLeapMarkerEnd(5);
+
+						// actual division: sign-extend with the width-matched
+						// CBW/CWD/CDQ so it always pairs with the IDIV below
+						dwCorrectASMCode=DetermineASMCall(static_cast<DWORD>(ASMOp::SIGNEXTEND1),dwP1Type);
+						WriteASMLine(dwCorrectASMCode, "");
+						dwCorrectASMCode=DetermineASMCall(static_cast<DWORD>(ASMOp::DIVRAXRBX1),dwP1Type);
+						WriteASMLine(dwCorrectASMCode, "");
 
 						// mod takes only the remainder
 						if(dwTask==static_cast<DWORD>(ASMTask::Mod))
@@ -2349,6 +2351,8 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 							dwCorrectASMCode=DetermineASMCall(static_cast<DWORD>(ASMOp::MOVRAXRDX1),dwP1Type);
 							WriteASMLine(dwCorrectASMCode, "");
 						}
+
+						WriteASMLeapMarkerEnd(6);
 					}
 					break;
 
@@ -2422,10 +2426,11 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 				// Where DIV/MOD task, all 4bytes of RBX are CMP'd so clear RAX now
 				if(dwTask==static_cast<DWORD>(ASMTask::Div) || dwTask==static_cast<DWORD>(ASMTask::Mod))
 				{
-					// and only if sub-4byte RAX op used
-					if(dwP2Type==4 || dwP2Type==5 || dwP2Type==6)//bool,byte,word only
+					// and only if sub-4byte RAX op used (scalar or array element)
+					const DWORD dwP2BaseType = (dwP2Type < 1000) ? (dwP2Type % 100) : dwP2Type;
+					if(dwP2BaseType==4 || dwP2BaseType==5 || dwP2BaseType==6)//bool,byte,word only
 					{
-						WriteASMLine1IMM(static_cast<DWORD>(ASMOp::MOVRAXIMM4), "0", 2);
+						WriteASMLine(static_cast<DWORD>(ASMOp::XORRAXRAX), "");
 					}
 				}
 
@@ -2470,23 +2475,22 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 					case static_cast<DWORD>(ASMTask::Div):
 					case static_cast<DWORD>(ASMTask::Mod):
 					{
-						// avoid divide by zero
+						// Avoid divide by zero (leap markers avoid hardcoded x86 byte counts)
 						WriteASMLine1IMM(static_cast<DWORD>(ASMOp::CMPRBX4), "0", 2);
-						WriteASMLine(static_cast<DWORD>(ASMOp::JNE), "22");
+						WriteASMLeapMarkerJump(static_cast<DWORD>(ASMOp::JNE), 5);
 
 						// runtime error if not leaped over
 						WriteASMLine2(static_cast<DWORD>(ASMOp::MOVMEMIMM4), "@$_ERR_", "119");
-						if(dwTask==static_cast<DWORD>(ASMTask::Mod))
-							WriteASMLine(static_cast<DWORD>(ASMOp::JMP), "8");
-						else
-							WriteASMLine(static_cast<DWORD>(ASMOp::JMP), "5");
+						WriteASMLeapMarkerJump(static_cast<DWORD>(ASMOp::JMP), 6);
+
+						WriteASMLeapMarkerEnd(5);
 						
-					// div rax,rbx: sign-extend with the width-matched
-					// CBW/CWD/CDQ so it always pairs with the IDIV below
-					DWORD dwCorrectASMCode=DetermineASMCall(static_cast<DWORD>(ASMOp::SIGNEXTEND1),dwP1Type);
-					WriteASMLine(dwCorrectASMCode, "");
-					dwCorrectASMCode=DetermineASMCall(static_cast<DWORD>(ASMOp::DIVRAXRBX1),dwP1Type);
-					WriteASMLine(dwCorrectASMCode, "");
+						// div rax,rbx: sign-extend with the width-matched
+						// CBW/CWD/CDQ so it always pairs with the IDIV below
+						DWORD dwCorrectASMCode=DetermineASMCall(static_cast<DWORD>(ASMOp::SIGNEXTEND1),dwP1Type);
+						WriteASMLine(dwCorrectASMCode, "");
+						dwCorrectASMCode=DetermineASMCall(static_cast<DWORD>(ASMOp::DIVRAXRBX1),dwP1Type);
+						WriteASMLine(dwCorrectASMCode, "");
 
 						// mod takes only the remainder
 						if(dwTask==static_cast<DWORD>(ASMTask::Mod))
@@ -2494,6 +2498,8 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 							dwCorrectASMCode=DetermineASMCall(static_cast<DWORD>(ASMOp::MOVRAXRDX1),dwP1Type);
 							WriteASMLine(dwCorrectASMCode, "");
 						}
+
+						WriteASMLeapMarkerEnd(6);
 					}
 					break;
 

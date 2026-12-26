@@ -1259,27 +1259,37 @@ DWORD CStr::GetDWORDRepresentation(DWORD dwTypeValue, DWORD* dwExtraDWORD) const
 	DWORD dwResult = 0;
 	if(m_dwLen > 0)
 	{
-		unsigned long num = 0;
+		unsigned long long num = 0;
+		bool bParsedUnsigned64 = false;
 		CStr pIntStr("");
 		LPSTR pNumericStr = const_cast<char*>(m_buffer.data());
 		if(IsTextBinaryValue())
 		{
-			num = strtoul(m_buffer.data() + 1, &EndString, 2);
-			pIntStr.SetUnsignedNumericText(num);
+			num = std::strtoull(m_buffer.data() + 1, &EndString, 2);
+			bParsedUnsigned64 = true;
+			char buf[32];
+			snprintf(buf, sizeof(buf), "%llu", num);
+			pIntStr.SetText(buf);
 			pNumericStr = pIntStr.GetStr();
 		}
 		if(IsTextHexValue())
 		{
-			num = strtoul(m_buffer.data(), &EndString, 16);
-			pIntStr.SetUnsignedNumericText(num);
+			num = std::strtoull(m_buffer.data(), &EndString, 16);
+			bParsedUnsigned64 = true;
+			char buf[32];
+			snprintf(buf, sizeof(buf), "%llu", num);
+			pIntStr.SetText(buf);
 			pNumericStr = pIntStr.GetStr();
 		}
 		if(IsTextOctalValue())
 		{
 			pIntStr.SetText("0");
 			pIntStr.AddText(const_cast<char*>(m_buffer.data() + 2));
-			num = strtoul(pIntStr.GetStr(), &EndString, 8);
-			pIntStr.SetUnsignedNumericText(num);
+			num = std::strtoull(pIntStr.GetStr(), &EndString, 8);
+			bParsedUnsigned64 = true;
+			char buf[32];
+			snprintf(buf, sizeof(buf), "%llu", num);
+			pIntStr.SetText(buf);
 			pNumericStr = pIntStr.GetStr();
 		}
 		int integervalue = 0;
@@ -1297,7 +1307,12 @@ DWORD CStr::GetDWORDRepresentation(DWORD dwTypeValue, DWORD* dwExtraDWORD) const
 		sscanf_s(pNumericStr, "%u", &dwGetU); wordvalue = static_cast<WORD>(dwGetU);
 		sscanf_s(pNumericStr, "%u", &dwordvalue);
 		sscanf_s(pNumericStr, "%lf", &doublevalue);
-		sscanf_s(pNumericStr, "%I64d", &longlongvalue);
+		if (bParsedUnsigned64)
+			longlongvalue = static_cast<LONGLONG>(num);
+		else if (pNumericStr[0] == '-')
+			longlongvalue = std::strtoll(pNumericStr, &EndString, 10);
+		else
+			longlongvalue = static_cast<LONGLONG>(std::strtoull(pNumericStr, &EndString, 10));
 		switch(dwTypeValue)
 		{
 			case 1 : std::memcpy(&dwResult, &integervalue, sizeof(dwResult)); break;

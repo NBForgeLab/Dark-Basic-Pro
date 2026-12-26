@@ -172,7 +172,7 @@ referenceCount=266
 4 POP RDX 
 4 ADD RAX RBX 8 
 4 MOV [RAX+A] ECX 0
-4 JMP 36
+4 JMP LEAP
 4 MOV MEM IMM4 @$_ERR_, 118
 4 MOV MEM IMM4 @$_SLN_, 4
 4 MOV EAX MEM @$_ERR_
@@ -213,7 +213,7 @@ referenceCount=266
 5 POP RDX 
 5 ADD RAX RBX 8 
 5 MOV [RAX+A] ECX 0
-5 JMP 36
+5 JMP LEAP
 5 MOV MEM IMM4 @$_ERR_, 118
 5 MOV MEM IMM4 @$_SLN_, 5
 5 MOV EAX MEM @$_ERR_
@@ -380,7 +380,7 @@ referenceCount=266
 8 POP RDX 
 8 ADD RAX RBX 8 
 8 MOV [RAX+A] ECX 0
-8 JMP 36
+8 JMP LEAP
 8 MOV MEM IMM4 @$_ERR_, 118
 8 MOV MEM IMM4 @$_SLN_, 8
 8 MOV EAX MEM @$_ERR_
@@ -439,7 +439,7 @@ referenceCount=266
 9 ADD RAX RBX 8 
 9 MOV ECX [RAX+A] 0
 9 MOV EAX ECX 
-9 JMP 36
+9 JMP LEAP
 9 MOV MEM IMM4 @$_ERR_, 118
 9 MOV MEM IMM4 @$_SLN_, 9
 9 MOV EAX MEM @$_ERR_
@@ -467,7 +467,7 @@ referenceCount=266
 9 POP RDX 
 9 ADD RAX RBX 8 
 9 MOV [RAX+A] ECX 0
-9 JMP 36
+9 JMP LEAP
 9 MOV MEM IMM4 @$_ERR_, 118
 9 MOV MEM IMM4 @$_SLN_, 9
 9 MOV EAX MEM @$_ERR_
@@ -626,7 +626,7 @@ referenceCount=266
 11 POP RDX 
 11 ADD RAX RBX 8 
 11 MOV [RAX+A] ECX 0
-11 JMP 36
+11 JMP LEAP
 11 MOV MEM IMM4 @$_ERR_, 118
 11 MOV MEM IMM4 @$_SLN_, 11
 11 MOV EAX MEM @$_ERR_
@@ -743,7 +743,7 @@ referenceCount=266
 992 slot=8 relEnd=1000 label=@$D0
 1016 slot=4 relEnd=1020 label=38
 1028 slot=4 relEnd=1032 label=26
-1054 slot=4 relEnd=1058 label=36
+1054 slot=4 relEnd=1058 label=58
 1060 slot=8 relEnd=1068 label=@$_ERR_
 1071 slot=4 relEnd=1075 label=118
 1077 slot=8 relEnd=1085 label=@$_SLN_
@@ -762,7 +762,7 @@ referenceCount=266
 1238 slot=8 relEnd=1246 label=@$D0
 1262 slot=4 relEnd=1266 label=38
 1274 slot=4 relEnd=1278 label=26
-1300 slot=4 relEnd=1304 label=36
+1300 slot=4 relEnd=1304 label=58
 1306 slot=8 relEnd=1314 label=@$_ERR_
 1317 slot=4 relEnd=1321 label=118
 1323 slot=8 relEnd=1331 label=@$_SLN_
@@ -829,7 +829,7 @@ referenceCount=266
 2487 slot=8 relEnd=2495 label=@$D0
 2511 slot=4 relEnd=2515 label=38
 2523 slot=4 relEnd=2527 label=26
-2549 slot=4 relEnd=2553 label=36
+2549 slot=4 relEnd=2553 label=58
 2555 slot=8 relEnd=2563 label=@$_ERR_
 2566 slot=4 relEnd=2570 label=118
 2572 slot=8 relEnd=2580 label=@$_SLN_
@@ -851,7 +851,7 @@ referenceCount=266
 2808 slot=8 relEnd=2816 label=@$D1
 2832 slot=4 relEnd=2836 label=40
 2844 slot=4 relEnd=2848 label=28
-2872 slot=4 relEnd=2876 label=36
+2872 slot=4 relEnd=2876 label=58
 2878 slot=8 relEnd=2886 label=@$_ERR_
 2889 slot=4 relEnd=2893 label=118
 2895 slot=8 relEnd=2903 label=@$_SLN_
@@ -865,7 +865,7 @@ referenceCount=266
 2995 slot=8 relEnd=3003 label=@$D0
 3019 slot=4 relEnd=3023 label=38
 3031 slot=4 relEnd=3035 label=26
-3057 slot=4 relEnd=3061 label=36
+3057 slot=4 relEnd=3061 label=58
 3063 slot=8 relEnd=3071 label=@$_ERR_
 3074 slot=4 relEnd=3078 label=118
 3080 slot=8 relEnd=3088 label=@$_SLN_
@@ -925,7 +925,7 @@ referenceCount=266
 4161 slot=8 relEnd=4169 label=@$D0
 4185 slot=4 relEnd=4189 label=38
 4197 slot=4 relEnd=4201 label=26
-4223 slot=4 relEnd=4227 label=36
+4223 slot=4 relEnd=4227 label=58
 4229 slot=8 relEnd=4237 label=@$_ERR_
 4240 slot=4 relEnd=4244 label=118
 4246 slot=8 relEnd=4254 label=@$_SLN_

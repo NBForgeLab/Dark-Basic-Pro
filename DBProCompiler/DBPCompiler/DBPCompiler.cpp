@@ -1576,7 +1576,7 @@ bool CDBPCompiler::GetAllProjectFields(const char* pFilename)
 		m_pEXEFilename = ReplaceTokens(m_pEXEFilename);
 
 		// Ensure its either absolute path or clean fileonly
-		if(m_pEXEFilename[1]!=':')
+		if(m_pEXEFilename && m_pEXEFilename[0] != '\0' && m_pEXEFilename[1] != ':')
 		{
 			// Not absolute, make sire its just the exe
 			CStr exeOnly("");

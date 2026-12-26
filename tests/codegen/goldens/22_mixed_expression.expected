@@ -88,9 +88,9 @@ referenceCount=116
 6 MOV EAX MEM @a
 6 MOV EBX IMM4 , 2
 6 CMP EBX 0
-6 JNE 22
+6 JNE LEAP
 6 MOV MEM IMM4 @$_ERR_, 119
-6 JMP 5
+6 JMP LEAP
 6 CDQ 
 6 IDIV EBX 
 6 MOV MEM EAX @$L2           ; DIV 
@@ -298,7 +298,7 @@ referenceCount=116
 424 slot=4 relEnd=428 label=22
 430 slot=8 relEnd=438 label=@$_ERR_
 441 slot=4 relEnd=445 label=119
-446 slot=4 relEnd=450 label=5
+446 slot=4 relEnd=450 label=3
 455 slot=8 relEnd=463 label=@$L2
 468 slot=8 relEnd=476 label=@$L2
 498 slot=8 relEnd=506 label=[2

@@ -538,16 +538,23 @@ bool CMathOp::DoValue(CStr* pExpression)
 		}
 		else
 		{
-			// If L-Value is array, must cast to its actual datatype
+			// If L-Value is array, widen whichever operand(s) are narrower than
+			// the resolved common type (dwTypeMode), never truncating RHS down
+			// to the LHS array's element type.
 			if(dwLType>100 && dwRType!=7 && dwRType!=3)
 			{
-				// leefix - U71 - 081208 - in the case of T(1).int * T(1).float, the float is cast to INT (making 400 * 0.5 = 0 wrong)
-				// so we make a check to see if either is FLOAT vs INT and cast the integers to floats to make above work
-				DWORD dwActualLType = dwLType-100;
-				if ( dwLType==101 && dwRType==102 )
+				const DWORD dwLBase = (dwLType < 1000) ? (dwLType % 100) : dwLType;
+				const DWORD dwRBase = (dwRType < 1000) ? (dwRType % 100) : dwRType;
+				DWORD dwTargetType = dwLBase;
+				if (dwLType < 1000 && dwRType < 1000)
 				{
-					dwActualLType = 2;
-					if(DoCastOnMathOp(m_pLeftMathOp, dwActualLType)==false)
+					const DWORD dwModeBase = dwTypeMode % 100;
+					if (dwModeBase == 8 || dwModeBase == 2 || dwModeBase == 9 || dwModeBase == 7)
+						dwTargetType = dwModeBase;
+				}
+				if (dwLBase != dwTargetType)
+				{
+					if(DoCastOnMathOp(m_pLeftMathOp, dwTargetType)==false)
 					{
 						LPSTR pL = m_pLeftMathOp->FindResultStringTokenForDBM()->GetStr();
 						LPSTR pR = m_pRightMathOp->FindResultStringTokenForDBM()->GetStr();
@@ -557,9 +564,9 @@ bool CMathOp::DoValue(CStr* pExpression)
 						return false;
 					}
 				}
-				else
+				if (dwRBase != dwTargetType)
 				{
-					if(DoCastOnMathOp(m_pRightMathOp, dwActualLType)==false)
+					if(DoCastOnMathOp(m_pRightMathOp, dwTargetType)==false)
 					{
 						LPSTR pL = m_pLeftMathOp->FindResultStringTokenForDBM()->GetStr();
 						LPSTR pR = m_pRightMathOp->FindResultStringTokenForDBM()->GetStr();
@@ -577,8 +584,8 @@ bool CMathOp::DoValue(CStr* pExpression)
 				}
 				else
 				{
-					// If Array succeeds in recasting right, then output maybe changed
-					dwTypeMode=dwActualLType;
+					// If Array succeeds in recasting, output matches common target type
+					dwTypeMode=dwTargetType;
 				}
 			}
 
@@ -1457,9 +1464,9 @@ bool CMathOp::DoValueComplexVariable(CStr* pExpressionValue)
 			}
 			Add(pSubscriptResultOwner.release());
 
-			// Subscript must be INTEGER, DWORD, INT64, BYTE or WORD
+			// Subscript must be INTEGER, DWORD, INT64, BOOLEAN, BYTE, or WORD
 			DWORD dwSubscriptType = pSubscriptResult->FindResultTypeValueForDBM() % 100;
-			if ( dwSubscriptType != 1 && dwSubscriptType != 7 && dwSubscriptType != 9 && dwSubscriptType != 4 && dwSubscriptType != 5 )
+			if ( dwSubscriptType != 1 && dwSubscriptType != 7 && dwSubscriptType != 9 && dwSubscriptType != 4 && dwSubscriptType != 5 && dwSubscriptType != 6 )
 			{
 				// otherwise compiler error
 				g_pErrorReport->SetError(StatementLineNumber, ERR_SYNTAX+63);
@@ -1764,8 +1771,8 @@ bool CMathOp::DoValueLiteral(CStr* pExpressionValue, DWORD dwTypeValue)
 	// leeadd - handle scientific notation
 	if ( str.IsSciNot() ) { str.ResolveSciNot(); dwTypeValue=8; }
 
-	// Ensure literal has no leading zero (hex and oct and bin are type=7)
-	if ( dwTypeValue!=7 && dwTypeValue!=3 )
+	// Ensure literal has no leading zero (hex, oct, and bin must keep their base prefix even when promoted to type=9)
+	if ( dwTypeValue!=7 && dwTypeValue!=3 && !str.IsTextHexValue() && !str.IsTextOctalValue() && !str.IsTextBinaryValue() )
 	{
 		// non DWORD types can remove the leading zeros
 		LPSTR pString = str.GetStr();
@@ -2136,24 +2143,25 @@ bool CMathOp::IsLiteral(CStr* pExpressionValue, DWORD* pdwTypeValue)
 	// Is it an hexidecimal value
 	if(pExpressionValue->IsTextHexValue())
 	{
-		// leefix - 210703 - HEX, OCT and BINARY all report as DWORD values now
-		*pdwTypeValue=7;
+		// Promote >32-bit hex literals to double integer (9); keep <=32-bit as DWORD (7).
+		const unsigned long long val = std::strtoull(pExpressionValue->GetStr(), nullptr, 16);
+		*pdwTypeValue = (val > 0xFFFFFFFFULL) ? 9 : 7;
 		return true;
 	}
 
 	// Is it an octal value
 	if(pExpressionValue->IsTextOctalValue())
 	{
-		// leefix - 210703 - HEX, OCT and BINARY all report as DWORD values now
-		*pdwTypeValue=7;
+		const unsigned long long val = std::strtoull(pExpressionValue->GetStr() + 2, nullptr, 8);
+		*pdwTypeValue = (val > 0xFFFFFFFFULL) ? 9 : 7;
 		return true;
 	}
 
 	// Is it an binary value
 	if(pExpressionValue->IsTextBinaryValue())
 	{
-		// leefix - 210703 - HEX, OCT and BINARY all report as DWORD values now
-		*pdwTypeValue=7;
+		const unsigned long long val = std::strtoull(pExpressionValue->GetStr() + 1, nullptr, 2);
+		*pdwTypeValue = (val > 0xFFFFFFFFULL) ? 9 : 7;
 		return true;
 	}
 
