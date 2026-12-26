@@ -11,12 +11,12 @@ hasError=false
 errorMessage=
 hasParserError=false
 parserErrorMessage=
-byteCount=1336
-relocatedByteCount=1336
-instructionCount=196
-listingLines=197
+byteCount=1274
+relocatedByteCount=1274
+instructionCount=184
+listingLines=185
 varSpaceSize=124
-referenceCount=97
+referenceCount=93
 
 [listing]
 ######CODE:
@@ -143,15 +143,12 @@ referenceCount=97
 9 CMP EAX 0
 9 JNE $labelend              ; CALL Normal Runtime Error Hook 
    0 
-9 MOV EDX IMM4 0
-9 MOV EAX IMM4 4294967295
-9 PUSH RDX 
+9 MOV RAX IMM8 4294967295
 9 PUSH RAX                   ; PUSH TO STACK 
 9 MOV RBX IMM8 [4
 9 CALL RBX                   ; CALL [dbprocore.dll ,?CastRtoD@@YAK_J@Z 
 9 POP RBX                    ; POP RBX FROM STACK 
 9 MOV MEM EAX @$D1           ; ASSIGN RAX TO X 
-9 POP RAX                    ; POP RAX FROM STACK 
 9 MOV EAX MEM @$D1
 9 MOV MEM EAX @g             ; ASSIGN X TO X 
 9 MOV MEM IMM4 @$_SLN_, 9
@@ -161,11 +158,8 @@ referenceCount=97
    0 
    10 LINE : h as double integer : h , 123456789
    0 
-10 MOV EDX IMM4 0
-10 MOV EAX IMM4 0
-10 MOV MEM EAX @h
-10 MOV EAX EDX 
-10 MOV MEM EAX +@h           ; ASSIGN X TO X 
+10 MOV RAX IMM8 0
+10 MOV MEM8 RAX @h           ; ASSIGN X TO X 
 10 MOV MEM IMM4 @$_SLN_, 10
 10 MOV EAX MEM @$_ERR_
 10 CMP EAX 0
@@ -176,15 +170,9 @@ referenceCount=97
 10 MOV RBX IMM8 [5
 10 CALL RBX                  ; CALL [dbprocore.dll ,?CastLtoR@@YA_JH@Z 
 10 POP RBX                   ; POP RBX FROM STACK 
-10 MOV MEM EAX @$R1
-10 MOV EAX EDX 
-10 MOV MEM EAX +@$R1         ; ASSIGN RAX TO X 
-10 MOV EAX MEM +@$R1
-10 MOV EDX EAX 
-10 MOV EAX MEM @$R1
-10 MOV MEM EAX @h
-10 MOV EAX EDX 
-10 MOV MEM EAX +@h           ; ASSIGN X TO X 
+10 MOV MEM8 RAX @$R1         ; ASSIGN RAX TO X 
+10 MOV RAX MEM8 @$R1
+10 MOV MEM8 RAX @h           ; ASSIGN X TO X 
 10 MOV MEM IMM4 @$_SLN_, 10
 10 MOV EAX MEM @$_ERR_
 10 CMP EAX 0
@@ -283,40 +271,36 @@ referenceCount=97
 819 slot=4 relEnd=823 label=9
 825 slot=8 relEnd=833 label=@$_ERR_
 843 slot=4 relEnd=847 label=$labelend
-877 slot=8 relEnd=885 label=[4
-893 slot=8 relEnd=901 label=@$D1
-907 slot=8 relEnd=915 label=@$D1
-920 slot=8 relEnd=928 label=@g
-933 slot=8 relEnd=941 label=@$_SLN_
-944 slot=4 relEnd=948 label=9
-950 slot=8 relEnd=958 label=@$_ERR_
-968 slot=4 relEnd=972 label=$labelend
-984 slot=8 relEnd=992 label=@h
-999 slot=8 relEnd=1007 label=+@h
-1012 slot=8 relEnd=1020 label=@$_SLN_
-1023 slot=4 relEnd=1027 label=10
-1029 slot=8 relEnd=1037 label=@$_ERR_
-1047 slot=4 relEnd=1051 label=$labelend
-1075 slot=8 relEnd=1083 label=[5
-1091 slot=8 relEnd=1099 label=@$R1
-1106 slot=8 relEnd=1114 label=+@$R1
-1119 slot=8 relEnd=1127 label=+@$R1
-1134 slot=8 relEnd=1142 label=@$R1
-1147 slot=8 relEnd=1155 label=@h
-1162 slot=8 relEnd=1170 label=+@h
-1175 slot=8 relEnd=1183 label=@$_SLN_
-1186 slot=4 relEnd=1190 label=10
-1192 slot=8 relEnd=1200 label=@$_ERR_
-1210 slot=4 relEnd=1214 label=$labelend
-1215 slot=4 relEnd=1219 label=$labelend
-1221 slot=8 relEnd=1229 label=@$_SLN_
-1232 slot=4 relEnd=1236 label=11
-1238 slot=8 relEnd=1246 label=@$_ERR_
-1256 slot=4 relEnd=1260 label=$labelend
-1262 slot=8 relEnd=1270 label=@$_REK_
-1280 slot=4 relEnd=1284 label=26
-1297 slot=8 relEnd=1305 label=[6
-1312 slot=8 relEnd=1320 label=@$_RSP_
+876 slot=8 relEnd=884 label=[4
+892 slot=8 relEnd=900 label=@$D1
+905 slot=8 relEnd=913 label=@$D1
+918 slot=8 relEnd=926 label=@g
+931 slot=8 relEnd=939 label=@$_SLN_
+942 slot=4 relEnd=946 label=9
+948 slot=8 relEnd=956 label=@$_ERR_
+966 slot=4 relEnd=970 label=$labelend
+982 slot=8 relEnd=990 label=@h
+995 slot=8 relEnd=1003 label=@$_SLN_
+1006 slot=4 relEnd=1010 label=10
+1012 slot=8 relEnd=1020 label=@$_ERR_
+1030 slot=4 relEnd=1034 label=$labelend
+1058 slot=8 relEnd=1066 label=[5
+1074 slot=8 relEnd=1082 label=@$R1
+1087 slot=8 relEnd=1095 label=@$R1
+1100 slot=8 relEnd=1108 label=@h
+1113 slot=8 relEnd=1121 label=@$_SLN_
+1124 slot=4 relEnd=1128 label=10
+1130 slot=8 relEnd=1138 label=@$_ERR_
+1148 slot=4 relEnd=1152 label=$labelend
+1153 slot=4 relEnd=1157 label=$labelend
+1159 slot=8 relEnd=1167 label=@$_SLN_
+1170 slot=4 relEnd=1174 label=11
+1176 slot=8 relEnd=1184 label=@$_ERR_
+1194 slot=4 relEnd=1198 label=$labelend
+1200 slot=8 relEnd=1208 label=@$_REK_
+1218 slot=4 relEnd=1222 label=26
+1235 slot=8 relEnd=1243 label=[6
+1250 slot=8 relEnd=1258 label=@$_RSP_
 
 [bytes]
 0:       53 55 57 56 41 54 41 55  41 56 41 57 49 BB FF FF  SUWVATAUAVAWI...
@@ -371,38 +355,34 @@ referenceCount=97
 784:     FF FF FF FF B8 00 00 00  00 49 BB FF FF FF FF FF  .........I......
 800:     FF FF FF 41 89 03 49 BB  FF FF FF FF FF FF FF FF  ...A..I.........
 816:     41 C7 03 FF FF FF FF 49  BB FF FF FF FF FF FF FF  A......I........
-832:     FF 41 8B 03 3D 00 00 00  00 0F 85 FF FF FF FF BA  .A..=...........
-848:     00 00 00 00 B8 FF FF FF  FF 52 50 49 89 E4 48 83  .........RPI..H.
-864:     EC 20 48 83 E4 F0 49 8B  4C 24 00 48 BB FF FF FF  . H...I.L$.H....
-880:     FF FF FF FF FF FF D3 4C  89 E4 5B 49 BB FF FF FF  .......L..[I....
-896:     FF FF FF FF FF 41 89 03  58 49 BB FF FF FF FF FF  .....A..XI......
-912:     FF FF FF 41 8B 03 49 BB  FF FF FF FF FF FF FF FF  ...A..I.........
-928:     41 89 03 49 BB FF FF FF  FF FF FF FF FF 41 C7 03  A..I.........A..
-944:     FF FF FF FF 49 BB FF FF  FF FF FF FF FF FF 41 8B  ....I.........A.
-960:     03 3D 00 00 00 00 0F 85  FF FF FF FF BA 00 00 00  .=..............
-976:     00 B8 00 00 00 00 49 BB  FF FF FF FF FF FF FF FF  ......I.........
-992:     41 89 03 8B C2 49 BB FF  FF FF FF FF FF FF FF 41  A....I.........A
-1008:    89 03 49 BB FF FF FF FF  FF FF FF FF 41 C7 03 FF  ..I.........A...
-1024:    FF FF FF 49 BB FF FF FF  FF FF FF FF FF 41 8B 03  ...I.........A..
-1040:    3D 00 00 00 00 0F 85 FF  FF FF FF B8 15 CD 5B 07  =.............[.
-1056:    50 49 89 E4 48 83 EC 20  48 83 E4 F0 49 8B 4C 24  PI..H.. H...I.L$
-1072:    00 48 BB FF FF FF FF FF  FF FF FF FF D3 4C 89 E4  .H...........L..
-1088:    5B 49 BB FF FF FF FF FF  FF FF FF 41 89 03 8B C2  [I.........A....
-1104:    49 BB FF FF FF FF FF FF  FF FF 41 89 03 49 BB FF  I.........A..I..
-1120:    FF FF FF FF FF FF FF 41  8B 03 8B D0 49 BB FF FF  .......A....I...
-1136:    FF FF FF FF FF FF 41 8B  03 49 BB FF FF FF FF FF  ......A..I......
-1152:    FF FF FF 41 89 03 8B C2  49 BB FF FF FF FF FF FF  ...A....I.......
-1168:    FF FF 41 89 03 49 BB FF  FF FF FF FF FF FF FF 41  ..A..I.........A
-1184:    C7 03 FF FF FF FF 49 BB  FF FF FF FF FF FF FF FF  ......I.........
-1200:    41 8B 03 3D 00 00 00 00  0F 85 FF FF FF FF E9 FF  A..=............
-1216:    FF FF FF 49 BB FF FF FF  FF FF FF FF FF 41 C7 03  ...I.........A..
-1232:    FF FF FF FF 49 BB FF FF  FF FF FF FF FF FF 41 8B  ....I.........A.
-1248:    03 3D 00 00 00 00 0F 85  FF FF FF FF 49 BB FF FF  .=..........I...
-1264:    FF FF FF FF FF FF 41 8B  03 3D 00 00 00 00 0F 85  ......A..=......
-1280:    FF FF FF FF 49 89 E4 48  83 EC 20 48 83 E4 F0 48  ....I..H.. H...H
-1296:    BB FF FF FF FF FF FF FF  FF FF D3 4C 89 E4 49 BB  ...........L..I.
-1312:    FF FF FF FF FF FF FF FF  49 8B 23 41 5F 41 5E 41  ........I.#A_A^A
-1328:    5D 41 5C 5E 5F 5D 5B C3                           ]A\^_][.
+832:     FF 41 8B 03 3D 00 00 00  00 0F 85 FF FF FF FF 48  .A..=..........H
+848:     B8 FF FF FF FF 00 00 00  00 50 49 89 E4 48 83 EC  .........PI..H..
+864:     20 48 83 E4 F0 49 8B 4C  24 00 48 BB FF FF FF FF   H...I.L$.H.....
+880:     FF FF FF FF FF D3 4C 89  E4 5B 49 BB FF FF FF FF  ......L..[I.....
+896:     FF FF FF FF 41 89 03 49  BB FF FF FF FF FF FF FF  ....A..I........
+912:     FF 41 8B 03 49 BB FF FF  FF FF FF FF FF FF 41 89  .A..I.........A.
+928:     03 49 BB FF FF FF FF FF  FF FF FF 41 C7 03 FF FF  .I.........A....
+944:     FF FF 49 BB FF FF FF FF  FF FF FF FF 41 8B 03 3D  ..I.........A..=
+960:     00 00 00 00 0F 85 FF FF  FF FF 48 B8 00 00 00 00  ..........H.....
+976:     00 00 00 00 49 BB FF FF  FF FF FF FF FF FF 49 89  ....I.........I.
+992:     03 49 BB FF FF FF FF FF  FF FF FF 41 C7 03 FF FF  .I.........A....
+1008:    FF FF 49 BB FF FF FF FF  FF FF FF FF 41 8B 03 3D  ..I.........A..=
+1024:    00 00 00 00 0F 85 FF FF  FF FF B8 15 CD 5B 07 50  .............[.P
+1040:    49 89 E4 48 83 EC 20 48  83 E4 F0 49 8B 4C 24 00  I..H.. H...I.L$.
+1056:    48 BB FF FF FF FF FF FF  FF FF FF D3 4C 89 E4 5B  H...........L..[
+1072:    49 BB FF FF FF FF FF FF  FF FF 49 89 03 49 BB FF  I.........I..I..
+1088:    FF FF FF FF FF FF FF 49  8B 03 49 BB FF FF FF FF  .......I..I.....
+1104:    FF FF FF FF 49 89 03 49  BB FF FF FF FF FF FF FF  ....I..I........
+1120:    FF 41 C7 03 FF FF FF FF  49 BB FF FF FF FF FF FF  .A......I.......
+1136:    FF FF 41 8B 03 3D 00 00  00 00 0F 85 FF FF FF FF  ..A..=..........
+1152:    E9 FF FF FF FF 49 BB FF  FF FF FF FF FF FF FF 41  .....I.........A
+1168:    C7 03 FF FF FF FF 49 BB  FF FF FF FF FF FF FF FF  ......I.........
+1184:    41 8B 03 3D 00 00 00 00  0F 85 FF FF FF FF 49 BB  A..=..........I.
+1200:    FF FF FF FF FF FF FF FF  41 8B 03 3D 00 00 00 00  ........A..=....
+1216:    0F 85 FF FF FF FF 49 89  E4 48 83 EC 20 48 83 E4  ......I..H.. H..
+1232:    F0 48 BB FF FF FF FF FF  FF FF FF FF D3 4C 89 E4  .H...........L..
+1248:    49 BB FF FF FF FF FF FF  FF FF 49 8B 23 41 5F 41  I.........I.#A_A
+1264:    5E 41 5D 41 5C 5E 5F 5D  5B C3                    ^A]A\^_][.
 
 [relocated-bytes]
 0:       53 55 57 56 41 54 41 55  41 56 41 57 49 BB FF FF  SUWVATAUAVAWI...
@@ -457,36 +437,32 @@ referenceCount=97
 784:     FF FF FF FF B8 00 00 00  00 49 BB FF FF FF FF FF  .........I......
 800:     FF FF FF 41 89 03 49 BB  FF FF FF FF FF FF FF FF  ...A..I.........
 816:     41 C7 03 FF FF FF FF 49  BB FF FF FF FF FF FF FF  A......I........
-832:     FF 41 8B 03 3D 00 00 00  00 0F 85 FF FF FF FF BA  .A..=...........
-848:     00 00 00 00 B8 FF FF FF  FF 52 50 49 89 E4 48 83  .........RPI..H.
-864:     EC 20 48 83 E4 F0 49 8B  4C 24 00 48 BB FF FF FF  . H...I.L$.H....
-880:     FF FF FF FF FF FF D3 4C  89 E4 5B 49 BB FF FF FF  .......L..[I....
-896:     FF FF FF FF FF 41 89 03  58 49 BB FF FF FF FF FF  .....A..XI......
-912:     FF FF FF 41 8B 03 49 BB  FF FF FF FF FF FF FF FF  ...A..I.........
-928:     41 89 03 49 BB FF FF FF  FF FF FF FF FF 41 C7 03  A..I.........A..
-944:     FF FF FF FF 49 BB FF FF  FF FF FF FF FF FF 41 8B  ....I.........A.
-960:     03 3D 00 00 00 00 0F 85  FF FF FF FF BA 00 00 00  .=..............
-976:     00 B8 00 00 00 00 49 BB  FF FF FF FF FF FF FF FF  ......I.........
-992:     41 89 03 8B C2 49 BB FF  FF FF FF FF FF FF FF 41  A....I.........A
-1008:    89 03 49 BB FF FF FF FF  FF FF FF FF 41 C7 03 FF  ..I.........A...
-1024:    FF FF FF 49 BB FF FF FF  FF FF FF FF FF 41 8B 03  ...I.........A..
-1040:    3D 00 00 00 00 0F 85 FF  FF FF FF B8 15 CD 5B 07  =.............[.
-1056:    50 49 89 E4 48 83 EC 20  48 83 E4 F0 49 8B 4C 24  PI..H.. H...I.L$
-1072:    00 48 BB FF FF FF FF FF  FF FF FF FF D3 4C 89 E4  .H...........L..
-1088:    5B 49 BB FF FF FF FF FF  FF FF FF 41 89 03 8B C2  [I.........A....
-1104:    49 BB FF FF FF FF FF FF  FF FF 41 89 03 49 BB FF  I.........A..I..
-1120:    FF FF FF FF FF FF FF 41  8B 03 8B D0 49 BB FF FF  .......A....I...
-1136:    FF FF FF FF FF FF 41 8B  03 49 BB FF FF FF FF FF  ......A..I......
-1152:    FF FF FF 41 89 03 8B C2  49 BB FF FF FF FF FF FF  ...A....I.......
-1168:    FF FF 41 89 03 49 BB FF  FF FF FF FF FF FF FF 41  ..A..I.........A
-1184:    C7 03 FF FF FF FF 49 BB  FF FF FF FF FF FF FF FF  ......I.........
-1200:    41 8B 03 3D 00 00 00 00  0F 85 FF FF FF FF E9 FF  A..=............
-1216:    FF FF FF 49 BB FF FF FF  FF FF FF FF FF 41 C7 03  ...I.........A..
-1232:    FF FF FF FF 49 BB FF FF  FF FF FF FF FF FF 41 8B  ....I.........A.
-1248:    03 3D 00 00 00 00 0F 85  FF FF FF FF 49 BB FF FF  .=..........I...
-1264:    FF FF FF FF FF FF 41 8B  03 3D 00 00 00 00 0F 85  ......A..=......
-1280:    FF FF FF FF 49 89 E4 48  83 EC 20 48 83 E4 F0 48  ....I..H.. H...H
-1296:    BB FF FF FF FF FF FF FF  FF FF D3 4C 89 E4 49 BB  ...........L..I.
-1312:    FF FF FF FF FF FF FF FF  49 8B 23 41 5F 41 5E 41  ........I.#A_A^A
-1328:    5D 41 5C 5E 5F 5D 5B C3                           ]A\^_][.
+832:     FF 41 8B 03 3D 00 00 00  00 0F 85 FF FF FF FF 48  .A..=..........H
+848:     B8 FF FF FF FF 00 00 00  00 50 49 89 E4 48 83 EC  .........PI..H..
+864:     20 48 83 E4 F0 49 8B 4C  24 00 48 BB FF FF FF FF   H...I.L$.H.....
+880:     FF FF FF FF FF D3 4C 89  E4 5B 49 BB FF FF FF FF  ......L..[I.....
+896:     FF FF FF FF 41 89 03 49  BB FF FF FF FF FF FF FF  ....A..I........
+912:     FF 41 8B 03 49 BB FF FF  FF FF FF FF FF FF 41 89  .A..I.........A.
+928:     03 49 BB FF FF FF FF FF  FF FF FF 41 C7 03 FF FF  .I.........A....
+944:     FF FF 49 BB FF FF FF FF  FF FF FF FF 41 8B 03 3D  ..I.........A..=
+960:     00 00 00 00 0F 85 FF FF  FF FF 48 B8 00 00 00 00  ..........H.....
+976:     00 00 00 00 49 BB FF FF  FF FF FF FF FF FF 49 89  ....I.........I.
+992:     03 49 BB FF FF FF FF FF  FF FF FF 41 C7 03 FF FF  .I.........A....
+1008:    FF FF 49 BB FF FF FF FF  FF FF FF FF 41 8B 03 3D  ..I.........A..=
+1024:    00 00 00 00 0F 85 FF FF  FF FF B8 15 CD 5B 07 50  .............[.P
+1040:    49 89 E4 48 83 EC 20 48  83 E4 F0 49 8B 4C 24 00  I..H.. H...I.L$.
+1056:    48 BB FF FF FF FF FF FF  FF FF FF D3 4C 89 E4 5B  H...........L..[
+1072:    49 BB FF FF FF FF FF FF  FF FF 49 89 03 49 BB FF  I.........I..I..
+1088:    FF FF FF FF FF FF FF 49  8B 03 49 BB FF FF FF FF  .......I..I.....
+1104:    FF FF FF FF 49 89 03 49  BB FF FF FF FF FF FF FF  ....I..I........
+1120:    FF 41 C7 03 FF FF FF FF  49 BB FF FF FF FF FF FF  .A......I.......
+1136:    FF FF 41 8B 03 3D 00 00  00 00 0F 85 FF FF FF FF  ..A..=..........
+1152:    E9 FF FF FF FF 49 BB FF  FF FF FF FF FF FF FF 41  .....I.........A
+1168:    C7 03 FF FF FF FF 49 BB  FF FF FF FF FF FF FF FF  ......I.........
+1184:    41 8B 03 3D 00 00 00 00  0F 85 FF FF FF FF 49 BB  A..=..........I.
+1200:    FF FF FF FF FF FF FF FF  41 8B 03 3D 00 00 00 00  ........A..=....
+1216:    0F 85 FF FF FF FF 49 89  E4 48 83 EC 20 48 83 E4  ......I..H.. H..
+1232:    F0 48 BB FF FF FF FF FF  FF FF FF FF D3 4C 89 E4  .H...........L..
+1248:    49 BB FF FF FF FF FF FF  FF FF 49 8B 23 41 5F 41  I.........I.#A_A
+1264:    5E 41 5D 41 5C 5E 5F 5D  5B C3                    ^A]A\^_][.
 

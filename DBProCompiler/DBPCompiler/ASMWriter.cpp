@@ -622,10 +622,11 @@ void CASMWriter::GenerateASMCodes(void)
 
 int CASMWriter::DetermineOpDataWidth(int iPreOp, int iOp1, int iOp2, int iOp3)
 {
-	// rel32 direct branches: CALL/JMP (E8/E9) and Jcc (0F 8x)
+	// rel32 direct branches: CALL/JMP (E8/E9) and Jcc (0F 8x).
+	// Note: 0xE8/0xE9 in iOp2 are ModRM bytes (e.g. SHR r/m, imm8 uses C0/C1 E8,
+	// SUB RAX, imm32 uses 48 81 E8, MOV RAX, RBP uses 48 89 E8), never branch opcodes.
 	if (iOp1 == 0xE8 || iOp1 == 0xE9) return 4;
 	if (iOp1 == 0x0F && iOp2 != -1 && (iOp2 & 0xF0) == 0x80) return 4;
-	if (iOp2 == 0xE8 || iOp2 == 0xE9) return 4;
 
 	if (iOp2 == -1)
 	{
@@ -650,9 +651,6 @@ int CASMWriter::DetermineOpDataWidth(int iPreOp, int iOp1, int iOp2, int iOp3)
 
 	// Shift/rotate by imm8 (C0/C1 group).
 	if (iOp1 == 0xC0 || iOp1 == 0xC1) return 1;
-	// MOV r/m8/16/32, imm: C6 = imm8, C7 = imm16 with 66 prefix / imm32 otherwise.
-	if (iOp1 == 0xC6) return 1;
-	if (iOp1 == 0xC7) return (iPreOp == 0x66) ? 2 : 4;
 
 	// For three-byte-opcode forms (0F xx /r such as IMUL, and F2 0F xx /r
 	// SSE) the ModRM byte lives in the iOp3 slot while iOp2 is the second
@@ -666,22 +664,25 @@ int CASMWriter::DetermineOpDataWidth(int iPreOp, int iOp1, int iOp2, int iOp3)
 	if (mod == 1) return 1;                      // [reg+disp8]
 	if (mod == 3)
 	{
-		// Register forms with an immediate: 81 = imm32, 83 = imm8.
-		if (iOp1 == 0x81) return 4;
-		if (iOp1 == 0x83) return 1;
+		// Register forms with an immediate: 80/83 = imm8, 81 = imm16 (66) / imm32.
+		if (iOp1 == 0x80 || iOp1 == 0x83 || iOp1 == 0xC6) return 1;
+		if (iOp1 == 0x81 || iOp1 == 0xC7) return (iPreOp == 0x66) ? 2 : 4;
 	}
+	// Fallback for non-displacement MOV r/m, imm forms if called with mod=0.
+	if (iOp1 == 0xC6) return 1;
+	if (iOp1 == 0xC7) return (iPreOp == 0x66) ? 2 : 4;
 	return 8;
 }
 
 int CASMWriter::DetermineSecondOpDataWidth(int iPreOp, int iOp1, [[maybe_unused]] int iOp2)
 {
 	// MOV r/m, imm: the value slot is imm8/imm16/imm32 for C6/C7; register
-	// forms 80/81/83 carry imm8/imm32/imm8. All other instructions take a
-	// single operand, so the second slot is empty.
+	// forms 80/81/83 carry imm8 / imm16 (with 0x66) or imm32 / imm8. All
+	// other instructions take a single operand, so the second slot is empty.
 	if (iOp1 == 0xC6) return 1;
 	if (iOp1 == 0xC7) return (iPreOp == 0x66) ? 2 : 4;
 	if (iOp1 == 0x80 || iOp1 == 0x83) return 1;
-	if (iOp1 == 0x81) return 4;
+	if (iOp1 == 0x81) return (iPreOp == 0x66) ? 2 : 4;
 	return 0;
 }
 
@@ -1432,12 +1433,16 @@ void CASMWriter::RecordPendingCallArg(DWORD dwType, DWORD dwSlotCount)
 	PendingCallArg arg;
 	arg.slotIndex = m_pendingCallSlotCount;
 	arg.slotCount = dwSlotCount > 0 ? dwSlotCount : 1u;
-	// DBPro type codes (CStructTable::SetStructDefaults): 2 = float
-	// (4 bytes), 8 = double float (8 bytes). Everything else - integers,
-	// string handles, pointers - travels in the integer argument registers.
-	if (dwType == 2)
+	// DBPro type codes (CStructTable::SetStructDefaults): base type 2 = float
+	// (4 bytes), 8 = double float (8 bytes). Array-element and indirect
+	// variants carry +100 / +200 offsets (e.g. 102 = FloatArray / UDT-array
+	// float field, 108 = DoubleFloatArray), so reduce modulo 100 before
+	// selecting GPR vs XMM register marshalling. UDT values (1001+) pass via
+	// integer/pointer slots; PushAddress passes 0.
+	const DWORD dwBaseType = (dwType < 1000) ? (dwType % 100) : dwType;
+	if (dwBaseType == 2)
 		arg.kind = PendingCallArg::Kind::Float;
-	else if (dwType == 8)
+	else if (dwBaseType == 8)
 		arg.kind = PendingCallArg::Kind::Double;
 	m_pendingCallArgs.push_back(arg);
 	m_pendingCallSlotCount += arg.slotCount;
@@ -1835,10 +1840,9 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 		}
 		WriteASMXtoRAX(dwP1Mode, pP1, pP1Off, dwP1Type, dwP1Offset);
 		WriteASMRAXtoX(static_cast<DWORD>(ParamMode::Stack), nullptr, nullptr, dwP1Type, dwP1Offset);
-		// 8-byte stack values (double float / double integer) occupy two slots.
-		const bool bDoubleWidth =
-			(dwP1Type == 8 || dwP1Type == 9 || dwP1Type == 108 || dwP1Type == 109);
-		RecordPendingCallArg(dwP1Type, bDoubleWidth ? 2u : 1u);
+		// x64: every pushed value (including 8-byte double float / double integer)
+		// occupies a single 8-byte stack slot.
+		RecordPendingCallArg(dwP1Type, 1u);
 		WriteASMComment("PUSH TO STACK", "", "", "");
 	}
 	if(dwTask==static_cast<DWORD>(ASMTask::PushAddress))
@@ -2259,7 +2263,8 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 	|| dwTask==static_cast<DWORD>(ASMTask::BitNot))
 	{
 		// MATH Machine Code
-		if(dwP1Type==3 || dwP1Type==8 || dwP1Type==9)
+		const DWORD dwP1BaseType = (dwP1Type < 1000) ? (dwP1Type % 100) : dwP1Type;
+		if(dwP1BaseType==3 || dwP1BaseType==8 || dwP1BaseType==9)
 		{
 			// cannot hard code strings and doubles (yet)
 //			WriteASMComment("!CANNOT! HARDMATH none ints", "", "", "");
@@ -2268,8 +2273,8 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 		}
 		else
 		{
-			// Treat FLOAT bitwize & logic as DWORD
-			if(dwP1Type==2) dwP1Type=7;
+			// Treat FLOAT bitwize & logic as DWORD (preserve array/indirect prefix)
+			if(dwP1BaseType==2) dwP1Type = (dwP1Type / 100) * 100 + 7;
 
 			if(dwP2Mode==static_cast<DWORD>(ParamMode::Imm))
 			{
@@ -2578,7 +2583,8 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 	|| dwTask==static_cast<DWORD>(ASMTask::Less) || dwTask==static_cast<DWORD>(ASMTask::LessEqual) )
 	{
 		// COMPARE Machine Code
-		if(dwP1Type==3 || dwP1Type==8 || dwP1Type==9)
+		const DWORD dwP1BaseType = (dwP1Type < 1000) ? (dwP1Type % 100) : dwP1Type;
+		if(dwP1BaseType==3 || dwP1BaseType==8 || dwP1BaseType==9)
 		{
 			// cannot hard code floats and doubles (yet)
 //			WriteASMComment("!CANNOT! HARDCOMPARE none ints", "", "", "");
@@ -2587,8 +2593,8 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 		}
 		else
 		{
-			// Treat FLOAT bitwize & logic as DWORD
-			if(dwP1Type==2) dwP1Type=7;
+			// Treat FLOAT bitwize & logic as DWORD (preserve array/indirect prefix)
+			if(dwP1BaseType==2) dwP1Type = (dwP1Type / 100) * 100 + 7;
 
 			if(dwP2Mode==static_cast<DWORD>(ParamMode::Imm))
 			{
@@ -2650,7 +2656,8 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 	if(dwTask==static_cast<DWORD>(ASMTask::IncVar))
 	{
 		// INC Machine Code
-		if(dwP1Type==3 || dwP1Type==8 || dwP1Type==9)
+		const DWORD dwP1BaseType = (dwP1Type < 1000) ? (dwP1Type % 100) : dwP1Type;
+		if(dwP1BaseType==3 || dwP1BaseType==8 || dwP1BaseType==9)
 		{
 //			WriteASMComment("!CANNOT! INC VAR", "", "", "");
 			g_pErrorReport->SetError(dwLine, ERR_SYNTAX+51);
@@ -2659,7 +2666,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 		else
 		{
 			// Treat FLOAT as DWORD (replace with float ADD)
-			if(dwP1Type==2) dwP1Type=7;
+			if(dwP1BaseType==2) dwP1Type = (dwP1Type / 100) * 100 + 7;
 
 			if(dwP1Mode==static_cast<DWORD>(ParamMode::Mem))
 			{
@@ -2671,7 +2678,8 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 	}
 	if(dwTask==static_cast<DWORD>(ASMTask::DecVar))
 	{
-		if(dwP1Type==3 || dwP1Type==8 || dwP1Type==9)
+		const DWORD dwP1BaseType = (dwP1Type < 1000) ? (dwP1Type % 100) : dwP1Type;
+		if(dwP1BaseType==3 || dwP1BaseType==8 || dwP1BaseType==9)
 		{
 //			WriteASMComment("!CANNOT! DEC VAR", "", "", "");
 			g_pErrorReport->SetError(dwLine, ERR_SYNTAX+51);
@@ -2680,7 +2688,7 @@ bool CASMWriter::WriteASMTaskCore(DWORD dwLine, DWORD dwTask,	CStr* pP1, CStr* p
 		else
 		{
 			// Treat FLOAT as DWORD (replace with float SUB)
-			if(dwP1Type==2) dwP1Type=7;
+			if(dwP1BaseType==2) dwP1Type = (dwP1Type / 100) * 100 + 7;
 
 			// DEC Machine Code
 			if(dwP1Mode==static_cast<DWORD>(ParamMode::Mem))

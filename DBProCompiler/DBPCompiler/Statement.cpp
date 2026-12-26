@@ -368,7 +368,7 @@ bool CStatement::DoBlock(DWORD RequiredTerminator, DWORD* dwLastToken)
 		// One line statements terminate when line advances
 		if(iMustStayOnThisLineOrTerminate!=-1)
 		{
-			if(g_pStatementList->GetLineNumber()!=(DWORD)iMustStayOnThisLineOrTerminate)
+			if(g_pStatementList->GetTokenLineNumber()!=(DWORD)iMustStayOnThisLineOrTerminate)
 			{
 				// Backtrack file pointer to the start of the token on the next line
 				// so that the enclosing block's GetMainToken() will read it

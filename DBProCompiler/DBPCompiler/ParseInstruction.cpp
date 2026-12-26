@@ -285,12 +285,10 @@ bool CParseInstruction::WriteDBMBit(void)
 						}
 						else
 						{
-							// regular DWORD(x2) push
+							// x64: every scalar (including 8-byte double float / double integer)
+							// occupies a single 8-byte stack slot.
 							g_pASMWriter->WriteASMTaskP1(m_dwLineNumber, static_cast<DWORD>(ASMTask::Push), pCurrent->GetMathItem()->FindResultData());
-							if(dwDataType==8 || dwDataType==9 || dwDataType==108 || dwDataType==109)
-								dwMustPopStack+=2;
-							else
-								dwMustPopStack++;
+							dwMustPopStack++;
 						}
 					}
 

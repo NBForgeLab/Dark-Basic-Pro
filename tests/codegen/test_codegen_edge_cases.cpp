@@ -16,8 +16,22 @@
 #include <string>
 #include <vector>
 
+#include "CompilerContext.h"
 #include "DBPLogger.h"
+#include "Error.h"
+#include "InstructionTable.h"
+#include "ParseJump.h"
+#include "ParseLoop.h"
+#include "ParseUserFunction.h"
+#include "Statement.h"
+#include "StatementList.h"
+#include "StructTable.h"
 #include "codegen/CodegenHarness.h"
+
+extern CError*            g_pErrorReport;
+extern CInstructionTable* g_pInstructionTable;
+extern CStatementList*    g_pStatementList;
+extern CStructTable*      g_pStructTable;
 
 using namespace dbp::codegen;
 
@@ -688,6 +702,409 @@ TEST_F(CodegenEdgeCaseTest, GotoIntoFunctionBody)
 {
     CheckHostileInput("goto-into-function",
         "goto Inside\r\nend\r\n\r\nfunction F()\r\nInside:\r\n  a = 1\r\nendfunction a\r\n");
+}
+
+namespace {
+
+int CountDirectExitJumps(CStatement* head)
+{
+    int count = 0;
+    for (CStatement* cur = head; cur != nullptr; cur = cur->GetNext()) {
+        if (auto* jump = cur->GetObject<CParseJump>();
+            jump != nullptr &&
+            jump->GetJumpType() == JUMPTYPE_GOTO &&
+            jump->GetExitLabelRefParameterRef() != nullptr) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+int CountDirectStatements(CStatement* head)
+{
+    int count = 0;
+    for (CStatement* cur = head; cur != nullptr; cur = cur->GetNext()) {
+        if (cur->HasObject()) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+CParseLoop* FindFirstLoop(CStatement* head)
+{
+    for (CStatement* cur = head; cur != nullptr; cur = cur->GetNext()) {
+        if (auto* loop = cur->GetObject<CParseLoop>()) {
+            return loop;
+        }
+    }
+    return nullptr;
+}
+
+CParseJump* FindFirstIf(CStatement* head)
+{
+    for (CStatement* cur = head; cur != nullptr; cur = cur->GetNext()) {
+        if (auto* jump = cur->GetObject<CParseJump>();
+            jump != nullptr && jump->GetJumpType() == JUMPTYPE_IF) {
+            return jump;
+        }
+    }
+    return nullptr;
+}
+
+CParseUserFunction* FindFirstUserFunction(CStatement* head)
+{
+    for (CStatement* cur = head; cur != nullptr; cur = cur->GetNext()) {
+        if (auto* fn = cur->GetObject<CParseUserFunction>()) {
+            return fn;
+        }
+    }
+    return nullptr;
+}
+
+template <typename Fn>
+void WithParsedRawSource(std::string source, Fn&& check)
+{
+    EnsureEnvironment();
+
+    // Isolate the shared instruction-table singleton so user functions
+    // registered in one test (e.g. `function F(...)`) cannot leak into
+    // subsequent test suites referencing a variable of the same name.
+    CInstructionTable* const prevTable = g_pInstructionTable;
+    auto localTable = std::make_unique<CInstructionTable>();
+    g_pInstructionTable = localTable.get();
+
+    CompilerContext context;
+    context.Initialize();
+    g_pStructTable->SetStructDefaults();
+    if (g_pInstructionTable->GetIIValue(1) == 0) {
+        g_pInstructionTable->SetInternalInstructionDatabase();
+    }
+
+    const bool parsed = g_pStatementList->MakeStatements(
+        source.data(), static_cast<DWORD>(source.size()));
+    const bool hasError =
+        g_pErrorReport != nullptr &&
+        (g_pErrorReport->IsError() || g_pErrorReport->IsParserError());
+
+    check(parsed, hasError,
+          g_pStatementList->GetProgramStatements(),
+          g_pStatementList->GetPreScanStatements());
+
+    context.Cleanup();
+    g_pInstructionTable = prevTable;
+}
+
+} // namespace
+
+TEST_F(CodegenEdgeCaseTest, CrlfOneLineIfThenExitInsideFor)
+{
+    WithParsedRawSource(
+        "for i = 1 to 5\r\n"
+        "  if i = 3 then exit\r\n"
+        "next i\r\n"
+        "end\r\n",
+        [](bool parsed, bool hasError, CStatement* program, CStatement*) {
+            ASSERT_TRUE(parsed);
+            EXPECT_FALSE(hasError);
+            auto* loop = FindFirstLoop(program);
+            ASSERT_NE(loop, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(loop->GetBlock()), 0)
+                << "exit must stay inside the IF THEN block, not leak to the loop body";
+            auto* ifJump = FindFirstIf(loop->GetBlock());
+            ASSERT_NE(ifJump, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(ifJump->GetBlockA()), 1);
+        });
+}
+
+TEST_F(CodegenEdgeCaseTest, CrlfOneLineIfThenStmtColonExitInsideFor)
+{
+    WithParsedRawSource(
+        "for i = 1 to 5\r\n"
+        "  if i = 3 then a = 22 : exit\r\n"
+        "next i\r\n"
+        "end\r\n",
+        [](bool parsed, bool hasError, CStatement* program, CStatement*) {
+            ASSERT_TRUE(parsed);
+            EXPECT_FALSE(hasError);
+            auto* loop = FindFirstLoop(program);
+            ASSERT_NE(loop, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(loop->GetBlock()), 0);
+            auto* ifJump = FindFirstIf(loop->GetBlock());
+            ASSERT_NE(ifJump, nullptr);
+            EXPECT_EQ(CountDirectStatements(ifJump->GetBlockA()), 2);
+            EXPECT_EQ(CountDirectExitJumps(ifJump->GetBlockA()), 1);
+        });
+}
+
+TEST_F(CodegenEdgeCaseTest, CrlfOneLineIfThenElseExitInsideFor)
+{
+    WithParsedRawSource(
+        "for i = 1 to 5\r\n"
+        "  if i = 3 then a = 1 else exit\r\n"
+        "next i\r\n"
+        "end\r\n",
+        [](bool parsed, bool hasError, CStatement* program, CStatement*) {
+            ASSERT_TRUE(parsed);
+            EXPECT_FALSE(hasError);
+            auto* loop = FindFirstLoop(program);
+            ASSERT_NE(loop, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(loop->GetBlock()), 0);
+            auto* ifJump = FindFirstIf(loop->GetBlock());
+            ASSERT_NE(ifJump, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(ifJump->GetBlockA()), 0);
+            EXPECT_EQ(CountDirectExitJumps(ifJump->GetBlockB()), 1);
+        });
+
+    WithParsedRawSource(
+        "for i = 1 to 5\r\n"
+        "  if i = 3 then exit else a = 1\r\n"
+        "next i\r\n"
+        "end\r\n",
+        [](bool parsed, bool hasError, CStatement* program, CStatement*) {
+            ASSERT_TRUE(parsed);
+            EXPECT_FALSE(hasError);
+            auto* loop = FindFirstLoop(program);
+            ASSERT_NE(loop, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(loop->GetBlock()), 0);
+            auto* ifJump = FindFirstIf(loop->GetBlock());
+            ASSERT_NE(ifJump, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(ifJump->GetBlockA()), 1);
+            EXPECT_EQ(CountDirectExitJumps(ifJump->GetBlockB()), 0);
+        });
+}
+
+TEST_F(CodegenEdgeCaseTest, CrlfOneLineIfThenExitRemAndTrailingColon)
+{
+    WithParsedRawSource(
+        "for i = 1 to 5\r\n"
+        "  if i = 3 then exit : rem comment\r\n"
+        "next i\r\n"
+        "end\r\n",
+        [](bool parsed, bool hasError, CStatement* program, CStatement*) {
+            ASSERT_TRUE(parsed);
+            EXPECT_FALSE(hasError);
+            auto* loop = FindFirstLoop(program);
+            ASSERT_NE(loop, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(loop->GetBlock()), 0);
+            auto* ifJump = FindFirstIf(loop->GetBlock());
+            ASSERT_NE(ifJump, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(ifJump->GetBlockA()), 1);
+        });
+
+    WithParsedRawSource(
+        "for i = 1 to 5\r\n"
+        "  if i = 3 then exit :\r\n"
+        "next i\r\n"
+        "end\r\n",
+        [](bool parsed, bool hasError, CStatement* program, CStatement*) {
+            ASSERT_TRUE(parsed);
+            EXPECT_FALSE(hasError);
+            auto* loop = FindFirstLoop(program);
+            ASSERT_NE(loop, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(loop->GetBlock()), 0);
+            auto* ifJump = FindFirstIf(loop->GetBlock());
+            ASSERT_NE(ifJump, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(ifJump->GetBlockA()), 1);
+        });
+}
+
+TEST_F(CodegenEdgeCaseTest, CrlfOneLineIfThenExitInsideWhile)
+{
+    WithParsedRawSource(
+        "i = 0\r\n"
+        "while i < 5\r\n"
+        "  if i = 3 then exit\r\n"
+        "  i = i + 1\r\n"
+        "endwhile\r\n"
+        "end\r\n",
+        [](bool parsed, bool hasError, CStatement* program, CStatement*) {
+            ASSERT_TRUE(parsed);
+            EXPECT_FALSE(hasError);
+            auto* loop = FindFirstLoop(program);
+            ASSERT_NE(loop, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(loop->GetBlock()), 0);
+            auto* ifJump = FindFirstIf(loop->GetBlock());
+            ASSERT_NE(ifJump, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(ifJump->GetBlockA()), 1);
+        });
+}
+
+TEST_F(CodegenEdgeCaseTest, CrlfOneLineIfThenFollowedByNextLineExitStaysOutside)
+{
+    WithParsedRawSource(
+        "for i = 1 to 5\r\n"
+        "  if i = 3 then a = 1\r\n"
+        "  exit\r\n"
+        "next i\r\n"
+        "end\r\n",
+        [](bool parsed, bool hasError, CStatement* program, CStatement*) {
+            ASSERT_TRUE(parsed);
+            EXPECT_FALSE(hasError);
+            auto* loop = FindFirstLoop(program);
+            ASSERT_NE(loop, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(loop->GetBlock()), 1)
+                << "exit on the following line must stay in the loop body";
+            auto* ifJump = FindFirstIf(loop->GetBlock());
+            ASSERT_NE(ifJump, nullptr);
+            EXPECT_EQ(CountDirectExitJumps(ifJump->GetBlockA()), 0);
+        });
+}
+
+TEST_F(CodegenEdgeCaseTest, CrlfOneLineIfThenExitFunctionInsideFunction)
+{
+    WithParsedRawSource(
+        "CrlfExitFn(3)\r\n"
+        "end\r\n"
+        "function CrlfExitFn(x)\r\n"
+        "  if x = 3 then exitfunction\r\n"
+        "  a = 1\r\n"
+        "endfunction\r\n",
+        [](bool parsed, bool hasError, CStatement* program, CStatement* prescan) {
+            ASSERT_TRUE(parsed);
+            EXPECT_FALSE(hasError);
+            auto* fn = FindFirstUserFunction(prescan ? prescan : program);
+            if (!fn) {
+                fn = FindFirstUserFunction(program);
+            }
+            ASSERT_NE(fn, nullptr);
+            auto* ifJump = FindFirstIf(fn->GetBlock());
+            ASSERT_NE(ifJump, nullptr);
+            EXPECT_EQ(CountDirectStatements(ifJump->GetBlockA()), 1)
+                << "void exitfunction must stay inside IF THEN block";
+            EXPECT_EQ(CountDirectStatements(fn->GetBlock()), 2)
+                << "function body should have only IF and 'a = 1'";
+        });
+}
+
+TEST_F(CodegenEdgeCaseTest, CrlfOneLineIfThenEndAndReturn)
+{
+    CheckHostileInput("crlf-if-then-end",
+        "for i = 1 to 5\r\n  if i = 3 then end\r\nnext i\r\nend\r\n");
+
+    WithParsedRawSource(
+        "gosub Sub\r\n"
+        "end\r\n"
+        "Sub:\r\n"
+        "  if i = 3 then return\r\n"
+        "  a = 1\r\n"
+        "return\r\n",
+        [](bool parsed, bool hasError, CStatement* program, CStatement*) {
+            ASSERT_TRUE(parsed);
+            EXPECT_FALSE(hasError);
+            auto* ifJump = FindFirstIf(program);
+            ASSERT_NE(ifJump, nullptr);
+            EXPECT_EQ(CountDirectStatements(ifJump->GetBlockA()), 1);
+        });
+}
+
+TEST_F(CodegenEdgeCaseTest, LfParityOneLineIfThenExitInsideFor)
+{
+    // CompileSnippet normalizes LF to CRLF (matching DBP's parser contract),
+    // so verify LF-authored source compiles identically through the harness.
+    const Snapshot snapshot = CompileSnippet(
+        "for i = 1 to 5\n"
+        "  if i = 3 then exit\n"
+        "next i\n"
+        "end\n");
+    ASSERT_TRUE(snapshot.parsed);
+    ASSERT_TRUE(snapshot.emitted);
+    EXPECT_FALSE(snapshot.hasError);
+    EXPECT_FALSE(snapshot.hasParserError);
+    // The IF block's ENDIF target label ($label0) must carry line 3 (not 2)
+    // once `exit` stays inside the THEN block through the trailing CRLF.
+    EXPECT_NE(snapshot.listing.find("JE $label0[3]"), std::string::npos)
+        << "expected LF-normalized IF THEN exit to close on line 3:\n"
+        << snapshot.listing;
+}
+
+TEST_F(CodegenEdgeCaseTest, DoubleIntAndDoubleFloatUseFull64BitMovesAndSingleStackSlot)
+{
+    const Snapshot dint = CompileSnippet(
+        "type SegT\r\n"
+        "  offy as float\r\n"
+        "  big as double integer\r\n"
+        "endtype\r\n"
+        "dim seg(1) as SegT\r\n"
+        "di as double integer\r\n"
+        "di = -50\r\n"
+        "f# = di\r\n"
+        "seg(0).offy = di\r\n"
+        "seg(0).big = di\r\n"
+        "end\r\n");
+    ASSERT_TRUE(dint.parsed);
+    ASSERT_TRUE(dint.emitted);
+    EXPECT_FALSE(dint.hasError);
+    EXPECT_EQ(dint.listing.find("MOV EDX IMM4"), std::string::npos)
+        << "double integer must not split 64-bit values into EDX:EAX:\n" << dint.listing;
+    EXPECT_EQ(dint.listing.find("MOV EAX EDX"), std::string::npos)
+        << "double integer store must not write EDX into high32:\n" << dint.listing;
+    EXPECT_EQ(dint.listing.find("MOV EDX EAX"), std::string::npos)
+        << "double integer load must not read high32 into EDX:\n" << dint.listing;
+    // Array-element stride math saves/restores RDX around IMUL RBX, RDX;
+    // verify no double-integer call emits a split `PUSH RDX` + `PUSH RAX`.
+    std::size_t pushRdxPos = 0;
+    while ((pushRdxPos = dint.listing.find("PUSH RDX", pushRdxPos)) != std::string::npos) {
+        const std::size_t nextLine = dint.listing.find('\n', pushRdxPos);
+        const std::string_view after = (nextLine == std::string::npos)
+            ? std::string_view{}
+            : std::string_view(dint.listing).substr(nextLine + 1, 24);
+        EXPECT_EQ(after.find("PUSH RAX"), std::string_view::npos)
+            << "double integer call argument must occupy a single 64-bit slot:\n"
+            << dint.listing;
+        pushRdxPos += 8;
+    }
+    EXPECT_NE(dint.listing.find("MOV MEM8 RAX @di"), std::string::npos)
+        << "expected 64-bit store to @di:\n" << dint.listing;
+    EXPECT_NE(dint.listing.find("MOV RAX MEM8 @di"), std::string::npos)
+        << "expected 64-bit load from @di:\n" << dint.listing;
+    EXPECT_NE(dint.listing.find("MOV [RAX+A]8 RCX"), std::string::npos)
+        << "expected 64-bit array UDT field store:\n" << dint.listing;
+
+    const Snapshot dflt = CompileSnippet(
+        "d as double float\r\n"
+        "x = -50\r\n"
+        "d = x\r\n"
+        "f# = d\r\n"
+        "end\r\n");
+    ASSERT_TRUE(dflt.parsed);
+    ASSERT_TRUE(dflt.emitted);
+    EXPECT_FALSE(dflt.hasError);
+    EXPECT_EQ(dflt.listing.find("MOV EAX MEM @$_TEMPB_"), std::string::npos)
+        << "double float stack push must not split into two 32-bit halves:\n" << dflt.listing;
+    EXPECT_NE(dflt.listing.find("MOV RAX MEM8 @$_TEMPA_"), std::string::npos)
+        << "expected single 64-bit load of double float for PUSH RAX:\n" << dflt.listing;
+}
+
+TEST_F(CodegenEdgeCaseTest, ShiftRightImmediateEmitsThreeBytesNoTrailingZeroes)
+{
+    const Snapshot snap = CompileSnippet(
+        "d = 1048576\r\n"
+        "e1 = d >> 1\r\n"
+        "e2 = d >> 20\r\n"
+        "e3 = d << 20\r\n"
+        "end\r\n");
+    ASSERT_TRUE(snap.parsed);
+    ASSERT_TRUE(snap.emitted);
+    EXPECT_FALSE(snap.hasError);
+    // Find C1 E8 01 and verify the very next byte is 0x49 (MOV R11, imm64),
+    // not 0x00 trailing bytes from a mis-sized rel32 slot.
+    auto findSeq = [&](std::initializer_list<std::uint8_t> seq) -> std::size_t {
+        if (snap.bytes.size() < seq.size()) return std::string::npos;
+        for (std::size_t i = 0; i + seq.size() <= snap.bytes.size(); ++i) {
+            if (std::equal(seq.begin(), seq.end(), snap.bytes.begin() + i)) return i;
+        }
+        return std::string::npos;
+    };
+    const std::size_t shr1 = findSeq({0xC1u, 0xE8u, 0x01u});
+    ASSERT_NE(shr1, std::string::npos);
+    ASSERT_LT(shr1 + 3, snap.bytes.size());
+    EXPECT_EQ(snap.bytes[shr1 + 3], 0x49u);
+
+    const std::size_t shr20 = findSeq({0xC1u, 0xE8u, 0x14u});
+    ASSERT_NE(shr20, std::string::npos);
+    ASSERT_LT(shr20 + 3, snap.bytes.size());
+    EXPECT_EQ(snap.bytes[shr20 + 3], 0x49u);
 }
 
 } // namespace

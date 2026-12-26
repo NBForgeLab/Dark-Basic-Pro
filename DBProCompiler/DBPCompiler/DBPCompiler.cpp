@@ -1754,10 +1754,22 @@ char* CDBPCompiler::GetProjectFile(std::string_view fieldName)
 	// Find filename
 	std::unique_ptr<char[]> pFileOnly(GetProjectField(fieldName));
 
-	// Create Full Path and File
+	// Create Full Path and File (preserve absolute paths instead of doubling)
 	CStr TempStr;
-	TempStr.SetText(m_pRelativePathToProjectFile->GetStr());
-	TempStr.AddText(pFileOnly.get());
+	if(pFileOnly && pFileOnly[0] != '\0')
+	{
+		const std::filesystem::path filePath(
+			TextConvert::UTF8ToUTF16(pFileOnly.get()));
+		if(filePath.is_absolute())
+		{
+			TempStr.SetText(pFileOnly.get());
+		}
+		else
+		{
+			TempStr.SetText(m_pRelativePathToProjectFile->GetStr());
+			TempStr.AddText(pFileOnly.get());
+		}
+	}
 
 	// Create new string
 	char* pFullFile = new char[TempStr.Length()+1];

@@ -80,17 +80,17 @@ referenceCount=74
 5 MOV MEM EAX @$L0           ; EQUAL 
 5 MOV EAX MEM @$L0
 5 CMP EAX 0                  ; CONDITION COMPARE 
-5 JE $label0[5]              ; JUMP IF EQUAL 
-5 MOV MEM IMM4 @$_SLN_, 5
-5 MOV EAX MEM @$_ERR_
-5 CMP EAX 0
-5 JNE $labelend              ; CALL Normal Runtime Error Hook 
+5 JE $label0[6]              ; JUMP IF EQUAL 
    0 
 5 MOV RBX IMM8 [1
 5 CALL RBX                   ; CALL [dbprocore.dll ,?ProcessMessages@@YAKXZ 
 5 CMP EAX 1                  ; CONDITION COMPARE 
 5 JE $labelend               ; JUMP IF EQUAL 
 5 JMP $label2[6]             ; DIRECT JUMP 
+5 MOV MEM IMM4 @$_SLN_, 5
+5 MOV EAX MEM @$_ERR_
+5 CMP EAX 0
+5 JNE $labelend              ; CALL Normal Runtime Error Hook 
 5 MOV MEM IMM4 @$_SLN_, 5
 5 MOV EAX MEM @$_ERR_
 5 CMP EAX 0
@@ -207,14 +207,14 @@ referenceCount=74
 238 slot=8 relEnd=246 label=@i
 264 slot=8 relEnd=272 label=@$L0
 277 slot=8 relEnd=285 label=@$L0
-295 slot=4 relEnd=299 label=$label0[5]
-301 slot=8 relEnd=309 label=@$_SLN_
-312 slot=4 relEnd=316 label=5
-318 slot=8 relEnd=326 label=@$_ERR_
-336 slot=4 relEnd=340 label=$labelend
-353 slot=8 relEnd=361 label=[1
-373 slot=4 relEnd=377 label=$labelend
-378 slot=4 relEnd=382 label=$label2[6]
+295 slot=4 relEnd=299 label=$label0[6]
+312 slot=8 relEnd=320 label=[1
+332 slot=4 relEnd=336 label=$labelend
+337 slot=4 relEnd=341 label=$label2[6]
+343 slot=8 relEnd=351 label=@$_SLN_
+354 slot=4 relEnd=358 label=5
+360 slot=8 relEnd=368 label=@$_ERR_
+378 slot=4 relEnd=382 label=$labelend
 384 slot=8 relEnd=392 label=@$_SLN_
 395 slot=4 relEnd=399 label=5
 401 slot=8 relEnd=409 label=@$_ERR_
@@ -282,12 +282,12 @@ referenceCount=74
 240:     FF FF FF FF FF FF 41 8B  03 8B D8 5A B8 00 00 00  ......A....Z....
 256:     00 3B DA 0F 94 C0 49 BB  FF FF FF FF FF FF FF FF  .;....I.........
 272:     41 89 03 49 BB FF FF FF  FF FF FF FF FF 41 8B 03  A..I.........A..
-288:     3D 00 00 00 00 0F 84 FF  FF FF FF 49 BB FF FF FF  =..........I....
-304:     FF FF FF FF FF 41 C7 03  FF FF FF FF 49 BB FF FF  .....A......I...
-320:     FF FF FF FF FF FF 41 8B  03 3D 00 00 00 00 0F 85  ......A..=......
-336:     FF FF FF FF 49 89 E4 48  83 EC 20 48 83 E4 F0 48  ....I..H.. H...H
-352:     BB FF FF FF FF FF FF FF  FF FF D3 4C 89 E4 3D 01  ...........L..=.
-368:     00 00 00 0F 84 FF FF FF  FF E9 FF FF FF FF 49 BB  ..............I.
+288:     3D 00 00 00 00 0F 84 FF  FF FF FF 49 89 E4 48 83  =..........I..H.
+304:     EC 20 48 83 E4 F0 48 BB  FF FF FF FF FF FF FF FF  . H...H.........
+320:     FF D3 4C 89 E4 3D 01 00  00 00 0F 84 FF FF FF FF  ..L..=..........
+336:     E9 FF FF FF FF 49 BB FF  FF FF FF FF FF FF FF 41  .....I.........A
+352:     C7 03 FF FF FF FF 49 BB  FF FF FF FF FF FF FF FF  ......I.........
+368:     41 8B 03 3D 00 00 00 00  0F 85 FF FF FF FF 49 BB  A..=..........I.
 384:     FF FF FF FF FF FF FF FF  41 C7 03 FF FF FF FF 49  ........A......I
 400:     BB FF FF FF FF FF FF FF  FF 41 8B 03 3D 00 00 00  .........A..=...
 416:     00 0F 85 FF FF FF FF E9  FF FF FF FF 49 BB FF FF  ............I...
@@ -343,12 +343,12 @@ referenceCount=74
 240:     FF FF FF FF FF FF 41 8B  03 8B D8 5A B8 00 00 00  ......A....Z....
 256:     00 3B DA 0F 94 C0 49 BB  FF FF FF FF FF FF FF FF  .;....I.........
 272:     41 89 03 49 BB FF FF FF  FF FF FF FF FF 41 8B 03  A..I.........A..
-288:     3D 00 00 00 00 0F 84 FF  FF FF FF 49 BB FF FF FF  =..........I....
-304:     FF FF FF FF FF 41 C7 03  FF FF FF FF 49 BB FF FF  .....A......I...
-320:     FF FF FF FF FF FF 41 8B  03 3D 00 00 00 00 0F 85  ......A..=......
-336:     FF FF FF FF 49 89 E4 48  83 EC 20 48 83 E4 F0 48  ....I..H.. H...H
-352:     BB FF FF FF FF FF FF FF  FF FF D3 4C 89 E4 3D 01  ...........L..=.
-368:     00 00 00 0F 84 FF FF FF  FF E9 FF FF FF FF 49 BB  ..............I.
+288:     3D 00 00 00 00 0F 84 FF  FF FF FF 49 89 E4 48 83  =..........I..H.
+304:     EC 20 48 83 E4 F0 48 BB  FF FF FF FF FF FF FF FF  . H...H.........
+320:     FF D3 4C 89 E4 3D 01 00  00 00 0F 84 FF FF FF FF  ..L..=..........
+336:     E9 FF FF FF FF 49 BB FF  FF FF FF FF FF FF FF 41  .....I.........A
+352:     C7 03 FF FF FF FF 49 BB  FF FF FF FF FF FF FF FF  ......I.........
+368:     41 8B 03 3D 00 00 00 00  0F 85 FF FF FF FF 49 BB  A..=..........I.
 384:     FF FF FF FF FF FF FF FF  41 C7 03 FF FF FF FF 49  ........A......I
 400:     BB FF FF FF FF FF FF FF  FF 41 8B 03 3D 00 00 00  .........A..=...
 416:     00 0F 85 FF FF FF FF E9  FF FF FF FF 49 BB FF FF  ............I...

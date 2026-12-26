@@ -4,6 +4,7 @@
 #include "DebugInfo.h"
 #include "TargetABI.h"
 
+#include <cstdint>
 #include <string>
 
 // External Globals
@@ -209,10 +210,8 @@ void CTaskEmitter::WriteASMARRtoRAX(CASMWriter* pASMWriter, [[maybe_unused]] uin
 					break;
 
 		case 9:
-					pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRCXRAXOFF4), pOffset2Str->GetStr());
-					pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRDXRCX4), "");
-					pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRCXRAXOFF4), pOffset1Str->GetStr());
-					pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRCX4), "");
+					pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRCXRAXOFF8), pOffset1Str->GetStr());
+					pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRCX8), "");
 					break;
 
 		default:
@@ -280,9 +279,13 @@ void CTaskEmitter::WriteASMXtoRAX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 							break;
 
 				case 9:
-							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRDXIMM4), pdword2Str->GetStr());
-							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXIMM4), pdword1Str->GetStr());
+				{
+							const int64_t imm64 = static_cast<int64_t>(
+								(static_cast<uint64_t>(dwExtraDword) << 32) | static_cast<uint64_t>(dwDwordRep));
+							const std::string imm64Str = std::to_string(imm64);
+							pASMWriter->WriteASMLine1IMM(static_cast<uint32_t>(ASMOp::MOVRAXIMM8), imm64Str, 3);
 							break;
+				}
 
 				case 3:
 							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXIMM8), pP->GetStr());
@@ -316,9 +319,7 @@ void CTaskEmitter::WriteASMXtoRAX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 						break;
 
 					case 9:
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXMEM4), pDoubleStr->GetStr());
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRDXRAX4), "");
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXMEM4), pP->GetStr());
+						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXMEM8), pP->GetStr());
 						break;
 
 					default:
@@ -346,9 +347,7 @@ void CTaskEmitter::WriteASMXtoRAX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 						break;
 
 					case 9:
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRCXOFF4), pOffset2Str->GetStr());
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRDXRAX4), "");
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRCXOFF4), pOffset1Str->GetStr());
+						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRCXOFF8), pOffset1Str->GetStr());
 						break;
 		
 					default:
@@ -377,9 +376,7 @@ void CTaskEmitter::WriteASMXtoRAX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 						break;
 
 					case 9:
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRBP4), pDoubleStr->GetStr());
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRDXRAX4), "");
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRBP4), (pP->GetStr()+2));
+						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRBP8), (pP->GetStr()+2));
 						break;
 
 					default:
@@ -409,9 +406,7 @@ void CTaskEmitter::WriteASMXtoRAX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 						break;
 
 					case 9:
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRBP4), pOffset2Str->GetStr());
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRDXRAX4), "");
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRBP4), pOffset1Str->GetStr());
+						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRBP8), pOffset1Str->GetStr());
 						break;
 
 					default:
@@ -510,9 +505,7 @@ void CTaskEmitter::WriteASMRAXtoARR(CASMWriter* pASMWriter, [[maybe_unused]] uin
 					break;
 
 		case 9:
-					pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXOFFRCX4), pOffset1Str->GetStr());
-					pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRCXRDX4), "");
-					pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXOFFRCX4), pOffset2Str->GetStr());
+					pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXOFFRCX8), pOffset1Str->GetStr());
 					break;
 
 		default:
@@ -573,9 +566,7 @@ void CTaskEmitter::WriteASMRAXtoX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 						break;
 
 					case 9:
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVMEMRAX4), pP->GetStr());
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRDX4), "");
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVMEMRAX4), pDoubleStr->GetStr());
+						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVMEMRAX8), pP->GetStr());
 						break;
 		
 					default:
@@ -603,9 +594,7 @@ void CTaskEmitter::WriteASMRAXtoX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 						break;
 
 					case 9:
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRCXOFFRAX4), pOffset1Str->GetStr());
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRDX4), "");
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRCXOFFRAX4), pOffset2Str->GetStr());
+						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRCXOFFRAX8), pOffset1Str->GetStr());
 						break;
 		
 					default:
@@ -634,9 +623,7 @@ void CTaskEmitter::WriteASMRAXtoX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 						break;
 
 					case 9:
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRBPRAX4), (pP->GetStr()+2));
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRDX4), "");
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRBPRAX4), pDoubleStr->GetStr());
+						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRBPRAX8), (pP->GetStr()+2));
 						break;
 
 					default:
@@ -666,9 +653,7 @@ void CTaskEmitter::WriteASMRAXtoX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 						break;
 
 					case 9:
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRBPRAX4), pOffset1Str->GetStr());
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXRDX4), "");
-						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRBPRAX4), pOffset2Str->GetStr());
+						pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRBPRAX8), pOffset1Str->GetStr());
 						break;
 
 					default:
@@ -697,17 +682,13 @@ void CTaskEmitter::WriteASMRAXtoX(CASMWriter* pASMWriter, uint32_t dwMode, CStr*
 				case 8:		
 				case 108:
 							pTemp1Str->SetText("@$_TEMPA_");
-							pTemp2Str->SetText("@$_TEMPB_");
 							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVMEMXMM0), pTemp1Str->GetStr());
-							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXMEM4), pTemp2Str->GetStr());
-							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::PUSHRAX), "");
-							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXMEM4), pTemp1Str->GetStr());
+							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::MOVRAXMEM8), pTemp1Str->GetStr());
 							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::PUSHRAX), "");
 							break;
 
 				case 9:		
 				case 109:
-							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::PUSHRDX), "");
 							pASMWriter->WriteASMLine(static_cast<uint32_t>(ASMOp::PUSHRAX), "");
 							break;
 

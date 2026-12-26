@@ -438,14 +438,14 @@ bool CMathOp::DoValue(CStr* pExpression)
 		if(dwLType==5 && dwRType==5) dwTypeMode=5;
 		if(dwLType==6 && dwRType==6) dwTypeMode=6;
 		if(dwLType==7 && dwRType==7) dwTypeMode=7;
-		if(dwLType==9 || dwRType==9) dwTypeMode=9;
-		if(dwLType==2 || dwRType==2) dwTypeMode=2;
-		if(dwLType==8 || dwRType==8) dwTypeMode=8;
-		// LEEFIX - 281102 - Added additional checks to arrive at correct result type
-		if(dwLType==102 || dwRType==102)
-			dwTypeMode=2;
-		if(dwLType==109 || dwRType==109) dwTypeMode=9;
-		if(dwLType==108 || dwRType==108) dwTypeMode=8;
+		if (dwLType < 1000 && dwRType < 1000)
+		{
+			const DWORD dwLBase = dwLType % 100;
+			const DWORD dwRBase = dwRType % 100;
+			if (dwLBase == 9 || dwRBase == 9) dwTypeMode = 9;
+			if (dwLBase == 2 || dwRBase == 2) dwTypeMode = 2;
+			if (dwLBase == 8 || dwRBase == 8) dwTypeMode = 8;
+		}
 		if((dwLType==3 || dwLType==103) && (dwRType==3 || dwRType==103))
 		{
 			// Comparisons return Integer, not type-specific value
@@ -2507,12 +2507,9 @@ bool CMathOp::WriteDBMBit(DWORD dwLineNumber)
 		if(m_dwMathSymbol<101)
 		{
 			// Ignore second param of casting maths (redundant)
-			DWORD dwDataTypeB = m_pRightMathOp->FindResultTypeValueForDBM();
 			g_pASMWriter->WriteASMTaskP1(m_dwLineNumber, static_cast<DWORD>(ASMTask::Push), m_pRightMathOp->FindResultData());
-			if(dwDataTypeB==8 || dwDataTypeB==9 || dwDataTypeB==108 || dwDataTypeB==109) dwNumberOfPopsToMake++;
 		}
 		g_pASMWriter->WriteASMTaskP1(m_dwLineNumber, static_cast<DWORD>(ASMTask::Push), m_pLeftMathOp->FindResultData());
-		if(dwDataTypeA==8 || dwDataTypeA==9 || dwDataTypeA==108 || dwDataTypeA==109) dwNumberOfPopsToMake++;
 
 		// Some Core Instructions require additional 'internal' params
 		if(GetResultData()->m_dwType==3)

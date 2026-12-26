@@ -375,3 +375,112 @@ TEST_F(ASMWriterEmissionTest, EmitsShlImm8ExactlyThreeBytes) {
     EXPECT_EQ(code[2], 0x14u); // 20 decimal = 0x14
 }
 
+TEST_F(ASMWriterEmissionTest, EmitsShrImm8WidthsExactly) {
+    struct ShiftCase {
+        ASMOp op;
+        std::vector<unsigned char> prefix;
+        const char* amount;
+        unsigned char expectedImm;
+    };
+    const std::vector<ShiftCase> cases = {
+        {ASMOp::SHRRAX1, {0xC0u, 0xE8u},        "1",  0x01u},
+        {ASMOp::SHRRAX2, {0x66u, 0xC1u, 0xE8u}, "4",  0x04u},
+        {ASMOp::SHRRAX4, {0xC1u, 0xE8u},        "20", 0x14u},
+        {ASMOp::SHLRAX1, {0xC0u, 0xE0u},        "3",  0x03u},
+        {ASMOp::SHLRAX2, {0x66u, 0xC1u, 0xE0u}, "5",  0x05u},
+        {ASMOp::SHLRAX4, {0xC1u, 0xE0u},        "16", 0x10u},
+    };
+    for (const auto& c : cases) {
+        const auto before = m_pWriter->GetCurrentMCPosition();
+        CStr val(c.amount);
+        ASSERT_TRUE(m_pWriter->WriteASMLine2IMM(static_cast<DWORD>(c.op), nullptr, val.GetStr(), 0u));
+        const auto after = m_pWriter->GetCurrentMCPosition();
+        ASSERT_EQ(after - before, c.prefix.size() + 1u) << "amount=" << c.amount;
+        const auto* code = reinterpret_cast<const unsigned char*>(
+            m_pWriter->GetMachineCodeBuffer().GetProgramStart()) + before;
+        for (size_t i = 0; i < c.prefix.size(); ++i) {
+            EXPECT_EQ(code[i], c.prefix[i]);
+        }
+        EXPECT_EQ(code[c.prefix.size()], c.expectedImm);
+    }
+}
+
+TEST_F(ASMWriterEmissionTest, DetermineOpDataWidthsIgnoreModRME8E9AndSizeGroupsCorrectly) {
+    // Shift groups (C0/C1) with ModRM 0xE8 must be 1-byte imm8, never rel32=4.
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(-1,   0xC0, 0xE8, -1), 1);
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(0x66, 0xC1, 0xE8, -1), 1);
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(-1,   0xC1, 0xE8, -1), 1);
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(-1,   0xC0, 0xE0, -1), 1);
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(0x66, 0xC1, 0xE0, -1), 1);
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(-1,   0xC1, 0xE0, -1), 1);
+    // Real branches (op1 = E8/E9 or 0F 8x) remain 4-byte rel32.
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(-1, 0xE8, -1,   -1), 4);
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(-1, 0xE9, -1,   -1), 4);
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(-1, 0x0F, 0x84, -1), 4);
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(-1, 0x0F, 0x85, -1), 4);
+    // Other opcodes with ModRM 0xE8 remain accurately sized.
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(0x48, 0x81, 0xE8, -1), 4); // SUB RAX, imm32
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(0x48, 0x81, 0xC0, -1), 4); // ADD RAX, imm32
+    // Group 1 register forms (80/81 with optional 0x66 prefix).
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(-1,   0x80, 0xFB, -1), 1); // CMP BL, imm8
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(0x66, 0x81, 0xFB, -1), 2); // CMP BX, imm16
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(-1,   0x81, 0xFB, -1), 4); // CMP EBX, imm32
+    EXPECT_EQ(CASMWriter::DetermineSecondOpDataWidth(-1,   0x80, 0xFB), 1);
+    EXPECT_EQ(CASMWriter::DetermineSecondOpDataWidth(0x66, 0x81, 0xFB), 2);
+    EXPECT_EQ(CASMWriter::DetermineSecondOpDataWidth(-1,   0x81, 0xFB), 4);
+    // MOV [RBP+disp32], imm forms carry a 4-byte displacement and width-matched imm.
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(-1,   0xC6, 0x85, -1), 4);
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(0x66, 0xC7, 0x85, -1), 4);
+    EXPECT_EQ(CASMWriter::DetermineOpDataWidth(-1,   0xC7, 0x85, -1), 4);
+    EXPECT_EQ(CASMWriter::DetermineSecondOpDataWidth(-1,   0xC6, 0x85), 1);
+    EXPECT_EQ(CASMWriter::DetermineSecondOpDataWidth(0x66, 0xC7, 0x85), 2);
+    EXPECT_EQ(CASMWriter::DetermineSecondOpDataWidth(-1,   0xC7, 0x85), 4);
+}
+
+TEST_F(ASMWriterEmissionTest, EmitCommandCallAbiMarshalsArrayFloatAndDoubleIntoXmm) {
+    // Emit arguments in reverse order (arg 3 pushed first, arg 1 pushed last):
+    //   arg 1 = type 102 (FloatArray / UDT array float) -> movd xmm0, rax (66 0F 6E C0)
+    //   arg 2 = type 108 (DoubleFloatArray)             -> movq xmm1, rax (66 48 0F 6E C8)
+    //   arg 3 = type 101 (IntegerArray)                 -> mov r8, [r12+...] (4D 8B 44 24 ...)
+    m_pWriter->ClearPendingCallArgs();
+    m_pWriter->RecordPendingCallArg(101u, 1u); // arg 3 (integer)
+    m_pWriter->RecordPendingCallArg(108u, 1u); // arg 2 (double array element)
+    m_pWriter->RecordPendingCallArg(102u, 1u); // arg 1 (float array element)
+
+    const auto before = m_pWriter->GetCurrentMCPosition();
+    ASSERT_TRUE(m_pWriter->EmitCommandCallAbiSetup());
+    const auto after = m_pWriter->GetCurrentMCPosition();
+    const auto* code = reinterpret_cast<const unsigned char*>(
+        m_pWriter->GetMachineCodeBuffer().GetProgramStart()) + before;
+    const size_t len = after - before;
+
+    EXPECT_GE(FindBytes(code, len, {0x66u, 0x0Fu, 0x6Eu, 0xC0u}), 0)
+        << "type 102 (float array / UDT array field) must marshal into XMM0";
+    EXPECT_GE(FindBytes(code, len, {0x66u, 0x48u, 0x0Fu, 0x6Eu, 0xC8u}), 0)
+        << "type 108 (double float array / UDT array field) must marshal into XMM1";
+    EXPECT_GE(FindBytes(code, len, {0x4Du, 0x8Bu, 0x44u, 0x24u}), 0)
+        << "type 101 (integer array) must marshal into R8";
+
+    m_pWriter->ClearPendingCallArgs();
+}
+
+TEST_F(ASMWriterEmissionTest, EmitCommandCallAbiPreservesIndirectFloatAndExcludesUdtTypes) {
+    m_pWriter->ClearPendingCallArgs();
+    m_pWriter->RecordPendingCallArg(1002u, 1u); // UDT type >= 1000 -> GPR (arg 2 -> RDX)
+    m_pWriter->RecordPendingCallArg(202u, 1u);  // indirect float (202 % 100 == 2) -> XMM0 (arg 1)
+
+    const auto before = m_pWriter->GetCurrentMCPosition();
+    ASSERT_TRUE(m_pWriter->EmitCommandCallAbiSetup());
+    const auto after = m_pWriter->GetCurrentMCPosition();
+    const auto* code = reinterpret_cast<const unsigned char*>(
+        m_pWriter->GetMachineCodeBuffer().GetProgramStart()) + before;
+    const size_t len = after - before;
+
+    EXPECT_GE(FindBytes(code, len, {0x66u, 0x0Fu, 0x6Eu, 0xC0u}), 0)
+        << "type 202 (indirect float) must marshal into XMM0";
+    EXPECT_GE(FindBytes(code, len, {0x49u, 0x8Bu, 0x54u, 0x24u}), 0)
+        << "UDT type 1002 must stay in integer register RDX";
+
+    m_pWriter->ClearPendingCallArgs();
+}
+
