@@ -1620,7 +1620,7 @@ DARKSDK bool Save ( char* szFilename, int iID, int iCompressionMode )
 		if ( FAILED ( hRes ) )
 		{
 			char pStrClue[512];
-			wsprintf ( pStrClue, "tex:%d filename:%s region:%d %d %d %d", (int)pTexSurface, szFilename, rc.left, rc.top, rc.right, rc.bottom );
+			snprintf ( pStrClue, sizeof(pStrClue), "tex:%p filename:%s region:%d %d %d %d", static_cast<void*>(pTexSurface), szFilename ? szFilename : "", rc.left, rc.top, rc.right, rc.bottom );
 			RunTimeError(RUNTIMEERROR_IMAGEERROR,pStrClue);
 			SAFE_RELEASE(pTexSurface);
 			return false;
@@ -1650,25 +1650,32 @@ DARKSDK bool GrabImage ( int iID, int iX1, int iY1, int iX2, int iY2, int iTextu
 		RunTimeError(RUNTIMEERROR_IMAGEILLEGALNUMBER);
 		return false;
 	}
-	if(iX1>=iX2 || iY1>=iY2)
+	if(iX1<0 || iY1<0 || iX1>=iX2 || iY1>=iY2)
 	{
 		RunTimeError(RUNTIMEERROR_IMAGEAREAILLEGAL);
 		return false;
 	}
 
 	// Size of grab
-	LPDIRECT3DSURFACE9 pBackBuffer = g_pGlob->pCurrentBitmapSurface;
-	if(pBackBuffer)
+	LPDIRECT3DSURFACE9 pBackBuffer = g_pGlob ? g_pGlob->pCurrentBitmapSurface : NULL;
+	if(!pBackBuffer || !m_pD3D)
 	{
-		// get format of backbuffer
-		D3DSURFACE_DESC ddsd;
-		HRESULT hRes = pBackBuffer->GetDesc(&ddsd);
-		D3DFORMAT d3dformat = ddsd.Format;
-		if(iX2>(int)ddsd.Width || iY2>(int)ddsd.Height)
-		{
-			RunTimeError(RUNTIMEERROR_IMAGEAREAILLEGAL);
-			return false;
-		}
+		RunTimeError(RUNTIMEERROR_IMAGEERROR);
+		return false;
+	}
+
+	D3DSURFACE_DESC ddsd;
+	HRESULT hRes = pBackBuffer->GetDesc(&ddsd);
+	if(FAILED(hRes))
+	{
+		RunTimeError(RUNTIMEERROR_IMAGEERROR);
+		return false;
+	}
+	D3DFORMAT d3dformat = ddsd.Format;
+	if(iX2>(int)ddsd.Width || iY2>(int)ddsd.Height)
+	{
+		RunTimeError(RUNTIMEERROR_IMAGEAREAILLEGAL);
+		return false;
 	}
 
 	// Image size
@@ -1676,13 +1683,7 @@ DARKSDK bool GrabImage ( int iID, int iX1, int iY1, int iX2, int iY2, int iTextu
 	int iImageHeight=iY2-iY1;
 
 	// Get current render target surface
-	if(pBackBuffer)
 	{
-		// get format of backbuffer
-		D3DSURFACE_DESC ddsd;
-		HRESULT hRes = pBackBuffer->GetDesc(&ddsd);
-		D3DFORMAT d3dformat = ddsd.Format;
-
 		// check if image already exists of same size and type
 		if ( UpdatePtrImage ( iID ) )
 		{
@@ -1715,18 +1716,84 @@ DARKSDK bool GrabImage ( int iID, int iX1, int iY1, int iX2, int iY2, int iTextu
 				// get size of single pixel (16bit, 24bit or 32bit)
 				DWORD dwPixelSize = GetBitDepthFromFormat(d3dformat)/8;
 
-				// copy from backbuffer lock to texture lock
+				// Read pixels from the active surface. On D3D9Ex, D3DPOOL_DEFAULT
+				// render targets (including the backbuffer when EnableAutoDepthStencil
+				// is set) are not CPU-lockable, so copy them to a D3DPOOL_SYSTEMMEM
+				// offscreen plain surface via GetRenderTargetData first.
 				RECT rc = { iX1, iY1, iX2, iY2 };
-				D3DLOCKED_RECT backlock;
-				pBackBuffer->LockRect(&backlock, &rc, D3DLOCK_READONLY);
-				LPSTR pPtr = (LPSTR)backlock.pBits;
-				if ( pPtr==NULL )
+				LPDIRECT3DSURFACE9 pReadSurface = pBackBuffer;
+				LPDIRECT3DSURFACE9 pTempSysSurface = NULL;
+				LPDIRECT3DSURFACE9 pTempResolveRT = NULL;
+				D3DLOCKED_RECT backlock = {};
+				bool bReadLocked = false;
+
+				if ( ddsd.Pool == D3DPOOL_SYSTEMMEM )
 				{
-					MessageBox ( NULL, "Tried to read a surface which has no read permissions!", "System Memory Bitmap Error", MB_OK );
-					RunTimeError(RUNTIMEERROR_IMAGEERROR);
+					if ( SUCCEEDED(pBackBuffer->LockRect(&backlock, &rc, D3DLOCK_READONLY)) && backlock.pBits )
+						bReadLocked = true;
+				}
+				else
+				{
+					const bool bFullSurface = ( iX1 == 0 && iY1 == 0 &&
+					                            iX2 == (int)ddsd.Width && iY2 == (int)ddsd.Height );
+					const bool bUseStretchResolve = ( ddsd.MultiSampleType != D3DMULTISAMPLE_NONE ) || !bFullSurface;
+
+					if ( bUseStretchResolve )
+					{
+						if ( SUCCEEDED(m_pD3D->CreateRenderTarget(iImageWidth, iImageHeight, d3dformat,
+						                                          D3DMULTISAMPLE_NONE, 0, FALSE,
+						                                          &pTempResolveRT, NULL)) &&
+						     SUCCEEDED(m_pD3D->StretchRect(pBackBuffer, &rc, pTempResolveRT, NULL, D3DTEXF_NONE)) &&
+						     SUCCEEDED(m_pD3D->CreateOffscreenPlainSurface(iImageWidth, iImageHeight, d3dformat,
+						                                                   D3DPOOL_SYSTEMMEM, &pTempSysSurface, NULL)) &&
+						     SUCCEEDED(m_pD3D->GetRenderTargetData(pTempResolveRT, pTempSysSurface)) )
+						{
+							pReadSurface = pTempSysSurface;
+							if ( SUCCEEDED(pReadSurface->LockRect(&backlock, NULL, D3DLOCK_READONLY)) && backlock.pBits )
+								bReadLocked = true;
+						}
+						else
+						{
+							SAFE_RELEASE(pTempSysSurface);
+							SAFE_RELEASE(pTempResolveRT);
+						}
+					}
+
+					if ( !bReadLocked )
+					{
+						if ( SUCCEEDED(m_pD3D->CreateOffscreenPlainSurface(ddsd.Width, ddsd.Height, d3dformat,
+						                                                   D3DPOOL_SYSTEMMEM, &pTempSysSurface, NULL)) &&
+						     SUCCEEDED(m_pD3D->GetRenderTargetData(pBackBuffer, pTempSysSurface)) )
+						{
+							pReadSurface = pTempSysSurface;
+							if ( SUCCEEDED(pReadSurface->LockRect(&backlock, &rc, D3DLOCK_READONLY)) && backlock.pBits )
+								bReadLocked = true;
+						}
+						else
+						{
+							SAFE_RELEASE(pTempSysSurface);
+						}
+					}
+
+					if ( !bReadLocked )
+					{
+						pReadSurface = pBackBuffer;
+						if ( SUCCEEDED(pBackBuffer->LockRect(&backlock, &rc, D3DLOCK_READONLY)) && backlock.pBits )
+							bReadLocked = true;
+					}
+				}
+
+				if ( !bReadLocked )
+				{
+					pTempTexture->UnlockRect(0);
+					SAFE_RELEASE(pTempSysSurface);
+					SAFE_RELEASE(pTempResolveRT);
 					SAFE_RELEASE(pTempTexture);
+					RunTimeError(RUNTIMEERROR_IMAGEERROR);
 					return false;
 				}
+
+				LPSTR pPtr = (LPSTR)backlock.pBits;
 
 				// straight copy or stretch copy
 				bool bStretchCopy=false;
@@ -1747,14 +1814,14 @@ DARKSDK bool GrabImage ( int iID, int iX1, int iY1, int iX2, int iY2, int iTextu
 					for(DWORD y=0; y<dwClipHeight; y++)
 					{
 						LPSTR pImgPtr = pImagePtr + (y*d3dlr.Pitch);
-						LPSTR pPtr = (LPSTR)backlock.pBits + ((int)fY*backlock.Pitch);
+						LPSTR pSrcRow = (LPSTR)backlock.pBits + ((int)fY*backlock.Pitch);
 						float fX=0.0f;
 						for(DWORD x=0; x<dwClipWidth; x++)
 						{
 							switch(dwPixelSize)
 							{
-								case 2 : *(WORD*)(pImgPtr) = *(WORD*)(pPtr+((int)fX*dwPixelSize));	break;
-								case 4 : *(DWORD*)(pImgPtr) = *(DWORD*)(pPtr+((int)fX*dwPixelSize));	break;
+								case 2 : *(WORD*)(pImgPtr) = *(WORD*)(pSrcRow+((int)fX*dwPixelSize));	break;
+								case 4 : *(DWORD*)(pImgPtr) = *(DWORD*)(pSrcRow+((int)fX*dwPixelSize));	break;
 							}
 							pImgPtr+=dwPixelSize;
 							fX+=fXBit;
@@ -1772,10 +1839,12 @@ DARKSDK bool GrabImage ( int iID, int iX1, int iY1, int iX2, int iY2, int iTextu
 						pPtr+=backlock.Pitch;
 					}
 				}
-				pBackBuffer->UnlockRect();
+				pReadSurface->UnlockRect();
+				SAFE_RELEASE(pTempSysSurface);
+				SAFE_RELEASE(pTempResolveRT);
 
 				// unlock texture
-				pTempTexture->UnlockRect(NULL);
+				pTempTexture->UnlockRect(0);
 			}
 
 			// create image
@@ -1836,11 +1905,6 @@ DARKSDK bool GrabImage ( int iID, int iX1, int iY1, int iX2, int iY2, int iTextu
 			// free work-newsurface
 			SAFE_RELEASE(pTempTexture);
 		}
-	}
-	else
-	{
-		RunTimeError(RUNTIMEERROR_IMAGEERROR);
-		return false;
 	}
 
 	// An additional feature is that images by default are stretched to complete fit a texture

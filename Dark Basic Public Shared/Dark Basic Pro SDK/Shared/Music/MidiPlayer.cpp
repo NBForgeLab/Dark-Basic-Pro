@@ -19,16 +19,19 @@ namespace DBP_Music
 	    {
 		    if (::mixerOpen(&m_hMixer,
 						    0,
-						    reinterpret_cast<DWORD>(g_pGlob->hWnd),
+						    g_pGlob ? reinterpret_cast<DWORD_PTR>(g_pGlob->hWnd) : 0,
 						    0,
 						    MIXER_OBJECTF_MIXER | CALLBACK_WINDOW)
 			    != MMSYSERR_NOERROR)
 			    return;
 
-		    if (::mixerGetDevCaps(reinterpret_cast<UINT>(m_hMixer),
+		    if (::mixerGetDevCaps(reinterpret_cast<UINT_PTR>(m_hMixer),
 							      &m_mxcaps, sizeof(MIXERCAPS))
 			    != MMSYSERR_NOERROR)
+		    {
+			    ::mixerClose(m_hMixer);
 			    return;
+		    }
 	    }
 
 	    // get dwLineID

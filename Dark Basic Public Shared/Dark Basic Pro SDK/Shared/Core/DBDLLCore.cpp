@@ -10,6 +10,7 @@
 #include <cmath>
 #include "time.h"
 #include <cstdint>
+#include <limits>
 #include <new>
 #include <memory>
 #include <cstdio>
@@ -3623,7 +3624,7 @@ DARKSDK DWORD_PTR MakeByteMemory(int iSize)
 	InitByteMemPool();
 
 	EnterCriticalSection(&g_ByteMemLock);
-	if (g_pByteMemPool)
+	if (g_pByteMemPool && static_cast<size_t>(iSize) <= kByteMemPoolSize - sizeof(ByteMemChunk) - 16u)
 	{
 		uint32_t aligned_payload = (static_cast<uint32_t>(iSize) + 15u) & ~15u;
 		uint32_t needed_total = static_cast<uint32_t>(sizeof(ByteMemChunk)) + aligned_payload;
@@ -3659,16 +3660,28 @@ DARKSDK DWORD_PTR MakeByteMemory(int iSize)
 	LeaveCriticalSection(&g_ByteMemLock);
 
 	// Fallback: Individual page allocation below 4GB if 64MB pool ever runs out
-	for (uintptr_t addr = 0x20000000; addr <= 0x7FFF0000; addr += 0x00010000)
+	const size_t alloc_sz = (static_cast<size_t>(iSize) + 4095u) & ~4095u;
+	if (alloc_sz > 0 && alloc_sz <= 0x80000000u)
 	{
-		size_t alloc_sz = (static_cast<size_t>(iSize) + 4095u) & ~4095u;
-		void* p = VirtualAlloc(reinterpret_cast<void*>(addr), alloc_sz, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-		if (p) return reinterpret_cast<DWORD_PTR>(p);
+		for (uintptr_t addr = 0x20000000; addr <= 0x7FFF0000; addr += 0x00010000)
+		{
+			if (alloc_sz > 0x100000000ULL - addr)
+				break;
+			void* p = VirtualAlloc(reinterpret_cast<void*>(addr), alloc_sz, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+			if (p)
+			{
+				const uintptr_t pAddr = reinterpret_cast<uintptr_t>(p);
+				if (pAddr <= 0xFFFFFFFFULL && alloc_sz <= 0x100000000ULL - pAddr)
+					return static_cast<DWORD_PTR>(pAddr);
+				VirtualFree(p, 0, MEM_RELEASE);
+			}
+		}
 	}
 
-	// Ultimate fallback
-	LPSTR pMem = new char[iSize];
-	return reinterpret_cast<DWORD_PTR>(pMem);
+	// Do not fall back to the default x64 heap: addresses >= 4GB silently
+	// truncate in 32-bit DarkBASIC DWORD/integer variables.
+	OutputDebugStringA("DBProCore: MakeByteMemory exhausted <4GB virtual address space; returning 0.\n");
+	return 0;
 }
 
 DARKSDK void DeleteByteMemory(DWORD_PTR dwMem)
@@ -3968,8 +3981,13 @@ DARKSDK DWORD PowerWWW(DWORD dwValueA, DWORD dwValueB)
 }
 DARKSDK DWORD PowerDDD(DWORD dwValueA, DWORD dwValueB)
 {
-	DWORD result = static_cast<DWORD>((DWORD_PTR)pow(( double ) dwValueA,( double ) dwValueB));
-	return result;
+	const double r = std::pow(static_cast<double>(dwValueA), static_cast<double>(dwValueB));
+	if (std::isnan(r) || r <= 0.0)
+		return 0;
+	constexpr double kMaxDword = static_cast<double>((std::numeric_limits<DWORD>::max)());
+	if (r >= kMaxDword)
+		return (std::numeric_limits<DWORD>::max)();
+	return static_cast<DWORD>(r);
 }
 
 /*
