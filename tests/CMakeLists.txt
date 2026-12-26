@@ -143,6 +143,7 @@ target_link_libraries(dbp_tests PRIVATE
     GTest::gtest
     spdlog::spdlog
     xinput
+    comctl32
 )
 
 target_compile_definitions(dbp_tests PRIVATE

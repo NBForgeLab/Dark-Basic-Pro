@@ -45,6 +45,7 @@ target_link_libraries(dbp_plugin_input PRIVATE
     dxguid
     winmm
     xinput
+    comctl32
     user32
     gdi32
     advapi32

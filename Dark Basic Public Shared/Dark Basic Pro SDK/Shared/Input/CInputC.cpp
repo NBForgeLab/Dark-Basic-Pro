@@ -8,6 +8,8 @@
 #include "RawInputManager.h"
 #include ".\..\..\Shared\Error\cerror.h"
 #include ".\..\..\Shared\Core\globstruct.h"
+#include <commctrl.h>
+#include <cstdio>
 #include "time.h"
 
 //////////////////////////////////////////////////////////////////////////////////
@@ -78,6 +80,7 @@ DBPRO_GLOBAL HKEY		g_hkeyRegistry						= HKEY_LOCAL_MACHINE;
 
 // Global settings
 DBPRO_GLOBAL HWND		g_phWnd								= NULL;		// handle to window
+DBPRO_GLOBAL HWND		g_SubclassedWnd						= NULL;		// window currently subclassed for WM_INPUT
 DBPRO_GLOBAL char**		g_pWindowsEntryString				= NULL;		// passed in from window core
 DBPRO_GLOBAL int			g_iMouseLocalZ						= 0;
 DBPRO_GLOBAL int			g_iMouseDeltaX						= 0;
@@ -144,12 +147,94 @@ DARKSDK void FreeDevices( void )
 {
 }
 
+static constexpr UINT_PTR kDbpInputSubclassId = 0x44425049ULL; // "DBPI"
+
+static LRESULT CALLBACK InputSubclassProc ( HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam, [[maybe_unused]] UINT_PTR uIdSubclass, [[maybe_unused]] DWORD_PTR dwRefData )
+{
+	switch ( message )
+	{
+		case WM_INPUT:
+			RawInputManager::GetInstance().ProcessInput ( reinterpret_cast<HRAWINPUT>( lParam ) );
+			// Always forward to DefSubclassProc so Windows performs RIM_INPUT cleanup.
+			break;
+
+		case WM_KILLFOCUS:
+			RawInputManager::GetInstance().Clear();
+			break;
+
+		case WM_ACTIVATEAPP:
+			if ( wParam == FALSE )
+				RawInputManager::GetInstance().Clear();
+			break;
+
+		case WM_NCDESTROY:
+			RemoveWindowSubclass ( hWnd, InputSubclassProc, kDbpInputSubclassId );
+			if ( g_SubclassedWnd == hWnd )
+				g_SubclassedWnd = NULL;
+			RawInputManager::GetInstance().ResetTarget ( hWnd );
+			break;
+
+		default:
+			break;
+	}
+	return DefSubclassProc ( hWnd, message, wParam, lParam );
+}
+
+static void DetachRawInput ( void )
+{
+	if ( g_SubclassedWnd )
+	{
+		RemoveWindowSubclass ( g_SubclassedWnd, InputSubclassProc, kDbpInputSubclassId );
+		g_SubclassedWnd = NULL;
+	}
+	RawInputManager::GetInstance().Shutdown();
+}
+
+static void EnsureRawInputAttached ( void )
+{
+	HWND hWnd = ( g_pGlob && g_pGlob->hWnd ) ? g_pGlob->hWnd : g_phWnd;
+	if ( !hWnd )
+		return;
+
+	if ( g_SubclassedWnd == hWnd && RawInputManager::GetInstance().IsRegisteredFor ( hWnd ) )
+		return;
+
+	if ( !IsWindow ( hWnd ) )
+		return;
+
+	g_phWnd = hWnd;
+
+	if ( g_SubclassedWnd != hWnd )
+	{
+		if ( g_SubclassedWnd )
+		{
+			RemoveWindowSubclass ( g_SubclassedWnd, InputSubclassProc, kDbpInputSubclassId );
+			g_SubclassedWnd = NULL;
+		}
+		if ( SetWindowSubclass ( hWnd, InputSubclassProc, kDbpInputSubclassId, 0 ) )
+		{
+			g_SubclassedWnd = hWnd;
+		}
+		else
+		{
+			char buf[160];
+			snprintf ( buf, sizeof ( buf ), "[DBP_INPUT] SetWindowSubclass failed (hwnd=%p err=%lu)\n",
+				static_cast<void*>( hWnd ), GetLastError() );
+			OutputDebugStringA ( buf );
+		}
+	}
+
+	RawInputManager::GetInstance().Initialize ( hWnd );
+}
+
 DARKSDK void Destructor ( void )
 {
+	DetachRawInput();
 }
 
 DARKSDK void RefreshD3D ([[maybe_unused]] int iMode)
 {
+	EnsureRawInputAttached();
 }
 
 DARKSDK void SetErrorHandler ( LPVOID pErrorHandlerPtr )
@@ -169,6 +254,7 @@ DARKSDK void PassCoreData ( LPVOID pGlobPtr )
 		g_pCreateDeleteStringFunction = (PTR_FuncCreateStr)g_pGlob->CreateDeleteString;
 		g_phWnd                       = g_pGlob->hWnd;
 		g_pWindowsEntryString         = &g_pGlob->pWindowsTextEntry;
+		EnsureRawInputAttached();
 	}
 }
 
@@ -178,6 +264,7 @@ DARKSDK void ForceReload ( void )
 
 DARKSDK void ReleaseAll ( void )
 {
+	DetachRawInput();
 }
 
 //
@@ -186,10 +273,7 @@ DARKSDK void ReleaseAll ( void )
 
 DARKSDK void SetupKeyboardEx ([[maybe_unused]] DWORD dwForeOrBackGround)
 {
-	if (g_phWnd)
-	{
-		RawInputManager::GetInstance().Initialize(g_phWnd);
-	}
+	EnsureRawInputAttached();
 }
 
 DARKSDK void SetupKeyboard ( void )
@@ -199,10 +283,7 @@ DARKSDK void SetupKeyboard ( void )
 
 DARKSDK void SetupMouseEx ([[maybe_unused]] DWORD dwForeOrBackGround)
 {
-	if (g_phWnd)
-	{
-		RawInputManager::GetInstance().Initialize(g_phWnd);
-	}
+	EnsureRawInputAttached();
 }
 
 DARKSDK void SetupMouse ( void )
@@ -252,12 +333,14 @@ DBPRO_GLOBAL bool g_bCreateChecklistNow=false;
 
 DARKSDK void UpdateKeyboard ( void )
 {
+	EnsureRawInputAttached();
 	const BYTE* pKeyBuffer = RawInputManager::GetInstance().GetKeyBuffer();
 	memcpy(m_KeyBuffer, pKeyBuffer, sizeof(m_KeyBuffer));
 }
 
 DARKSDK void UpdateMouse ( void )
 {
+	EnsureRawInputAttached();
 	int dx = 0, dy = 0, dz = 0;
 	BYTE buttons[4] = {0};
 	RawInputManager::GetInstance().GetMouseState(dx, dy, dz, buttons);
@@ -571,7 +654,7 @@ DARKSDK int	GetKeyStateEx ( int iKey )
 
 DARKSDK void SetKeyStateEx( int iKey, int iFlag )
 {
-    if ( (iKey < 0) && (iKey >= sizeof(m_GetKeyStateToggle)) )
+    if ( (iKey < 0) || (iKey >= static_cast<int>(sizeof(m_GetKeyStateToggle))) )
         return;
 
     if (iFlag != 0)
@@ -646,24 +729,27 @@ DARKSDK void PositionMouse( int iX, int iY )
 	// Standard or Direct Mode
 	if ( iX>=0 )
 	{
-		// Special Scale for When Windows Stretch Beyond Physical Size of Backbuffer
-		RECT rc;
-		GetClientRect(g_pGlob->hWnd, &rc);
-		float xRatio = (float)g_pGlob->dwWindowWidth/(float)rc.right;
-		float yRatio = (float)g_pGlob->dwWindowHeight/(float)rc.bottom;
-		iX = (int)(iX / xRatio);
-		iY = (int)(iY / yRatio);
+		if ( !g_pGlob || !g_pGlob->hWnd )
+			return;
 
-		// Add client start position to coords as window may be offset to screen
-		RECT windowrc;
-		GetWindowRect(g_pGlob->hWnd, &windowrc);
-		int iXMargin = (int)((windowrc.right-windowrc.left)-rc.right)/2;
-		int iYMargin = (int)((windowrc.bottom-windowrc.top)-rc.bottom);
-		if(iYMargin!=0)
+		// Special Scale for When Windows Stretch Beyond Physical Size of Backbuffer
+		RECT rc = {};
+		if ( !GetClientRect(g_pGlob->hWnd, &rc) || rc.right <= 0 || rc.bottom <= 0 )
+			return;
+
+		if ( g_pGlob->dwWindowWidth > 0 && g_pGlob->dwWindowHeight > 0 )
 		{
-			iX += windowrc.left + iXMargin;
-			iY += windowrc.top - iXMargin + iYMargin;
+			const float xRatio = (float)g_pGlob->dwWindowWidth / (float)rc.right;
+			const float yRatio = (float)g_pGlob->dwWindowHeight / (float)rc.bottom;
+			iX = (int)(iX / xRatio);
+			iY = (int)(iY / yRatio);
 		}
+
+		// Convert client coordinates accurately for fullscreen, borderless, and windowed styles
+		POINT pt = { iX, iY };
+		ClientToScreen(g_pGlob->hWnd, &pt);
+		iX = pt.x;
+		iY = pt.y;
 	}
 	else
 	{
