@@ -6,6 +6,7 @@
 #include "ODEPhysics.h"
 #include ".\..\Objects\Universe.h"
 #include <stack>
+#include <cmath>
 #include "sODEJoint.h"
 #include "sODERagdoll.h"
 
@@ -79,10 +80,11 @@ sODECollision					g_ODECollisionMessage;
 int								g_iCountDynamicEntityJoints = 0;
 int								g_iCountDynamicEntityJointsMax = STACKOVERFLOWCAP; // any higher and too many joints are created - crash!
 
-__int64 i64TimeFreq;
-__int64 i64CurrentTime;
-__int64 i64LastTime;
-float fTimeDelta;
+__int64 i64TimeFreq = 0;
+__int64 i64CurrentTime = 0;
+__int64 i64LastTime = 0;
+float fTimeDelta = 0.0f;
+bool g_bInitialUpdate = true;
 
 dVector3 vCollidePos, vCollideNormal;
 float fCollideDepth = 0;;
@@ -412,6 +414,7 @@ void ODE_Start ( void )
 
 	// world defaults
 	dWorldSetGravity ( g_ODEWorld, 0, -9.81f, 0 );
+	dWorldSetContactMaxCorrectingVel ( g_ODEWorld, 20.0f );
 	ODE_SetAutoDisableFlag ( 1 );
 // 140307 - ragdolls jitter and do not stop with this;	ODE_SetAutoDisableLinearThreshold ( 0.2f );
 //	ODE_SetAutoDisableAngularThreshold ( 0.2f );
@@ -420,13 +423,22 @@ void ODE_Start ( void )
 	ODE_SetAutoDisableAngularThreshold ( 3.0f );
 	ODE_SetAutoDisableSteps( 20 );
 
-	QueryPerformanceFrequency ( (LARGE_INTEGER*) &i64TimeFreq );
-    QueryPerformanceCounter ( (LARGE_INTEGER*) &i64CurrentTime );
-    i64LastTime = i64CurrentTime;
+	i64TimeFreq = 0;
+	if ( !QueryPerformanceFrequency ( (LARGE_INTEGER*) &i64TimeFreq ) || i64TimeFreq <= 0 )
+		i64TimeFreq = 1;
+	QueryPerformanceCounter ( (LARGE_INTEGER*) &i64CurrentTime );
+	i64LastTime = i64CurrentTime;
+	fTimeDelta = 0.0f;
+	g_bInitialUpdate = true;
 }
 
 void ODE_End ( void )
 {
+	g_bInitialUpdate = true;
+	i64CurrentTime = 0;
+	i64LastTime = 0;
+	fTimeDelta = 0.0f;
+
 	if ( !g_ODEWorld && !g_ODESpace && !g_ODEContactGroup && g_ODEObjectList.empty() && g_ODEStaticObjectList.empty() && g_ODETrimeshAllocs.empty() )
 		return;
 
@@ -905,44 +917,63 @@ void Update ( float fStep )
 
 void ODE_Update ( void )
 {
-	QueryPerformanceCounter ( (LARGE_INTEGER*) &i64CurrentTime );
-	fTimeDelta = ( i64CurrentTime - i64LastTime ) / ( (float) i64TimeFreq );
-	i64LastTime = i64CurrentTime;
+	if ( !g_ODEWorld || !g_ODESpace || !g_ODEContactGroup ) return;
 
-	// if time step is too big objects will tunnel through each other.
-	// lee - 170407 - objects drop out at 10fps, let alone 1fps - adjust max to Xfps
-	float fMaxForStableSimulation = 1.0f / 10.0f;
-	// multiplier because we multiply later on
-	fMaxForStableSimulation /= 3.0f;
-	// if time leap too great, bring it back to min
-	if ( fTimeDelta > fMaxForStableSimulation ) fTimeDelta = fMaxForStableSimulation;
-	if ( fTimeDelta < 0.0001f ) fTimeDelta=0.0001f;
-
-	//on first update i64LastTime is undefined, step a fixed amount
-	static bool bInitialUpdate = true;
-
-	// skip intro setup delay
-	if ( bInitialUpdate )
+	if ( i64TimeFreq <= 0 )
 	{
-		// startup update
-		Update( 0.001f );
-		bInitialUpdate = false;
+		if ( !QueryPerformanceFrequency ( (LARGE_INTEGER*) &i64TimeFreq ) || i64TimeFreq <= 0 )
+			i64TimeFreq = 1;
 	}
-	else
+
+	QueryPerformanceCounter ( (LARGE_INTEGER*) &i64CurrentTime );
+
+	const float fMinStep = 1.0f / 60.0f;
+	const float fMaxStep = 0.1f;
+
+	if ( g_bInitialUpdate )
 	{
-		fTimeDelta *= 3.0f;
-		Update( fTimeDelta );
-	}	
+		i64LastTime = i64CurrentTime;
+		g_bInitialUpdate = false;
+		float fInitStep = g_fODEStep;
+		if ( !std::isfinite ( fInitStep ) || fInitStep < fMinStep ) fInitStep = fMinStep;
+		if ( fInitStep > 0.05f ) fInitStep = 0.05f;
+		fTimeDelta = fInitStep;
+		Update ( fInitStep );
+		return;
+	}
+
+	const __int64 i64Elapsed = i64CurrentTime - i64LastTime;
+	i64LastTime = i64CurrentTime;
+	float fRawDelta = ( i64Elapsed > 0 ) ? ( i64Elapsed / static_cast<float> ( i64TimeFreq ) ) : 0.0f;
+	if ( !std::isfinite ( fRawDelta ) || fRawDelta < 0.0f ) fRawDelta = 0.0f;
+
+	float fStep = fRawDelta * 3.0f;
+	if ( fStep > fMaxStep ) fStep = fMaxStep;
+	if ( fStep < fMinStep ) fStep = fMinStep;
+	fTimeDelta = fStep / 3.0f;
+	Update ( fStep );
 }
 
 void ODE_Update ( float fManualStep )
 {
+	if ( !g_ODEWorld || !g_ODESpace || !g_ODEContactGroup ) return;
+
 	// X10 - 221007 - if call a manualy update of 0.001 (pause physics), then make all ragdolls static
 	if ( fManualStep==0.001f )
 	{
 		// this ensures all ragdolls joints are destroyed (prevents the ragdoll jump and corrupt bug when pause physics)
 		g_iRagdollCreationCounter += 10;
+		QueryPerformanceCounter ( (LARGE_INTEGER*) &i64CurrentTime );
+		i64LastTime = i64CurrentTime;
+		return;
 	}
+
+	if ( !std::isfinite ( fManualStep ) || fManualStep <= 0.0f ) return;
+
+	const float fMinManualStep = 1.0f / 120.0f;
+	const float fMaxManualStep = 0.1f;
+	if ( fManualStep < fMinManualStep ) fManualStep = fMinManualStep;
+	if ( fManualStep > fMaxManualStep ) fManualStep = fMaxManualStep;
 
 	// performs  manual update, and also resets the i64LastTime to solve physics mid-run physics jump in time deltas
 	QueryPerformanceCounter ( (LARGE_INTEGER*) &i64CurrentTime );
@@ -1429,18 +1460,41 @@ static void ODE_Callback ( void* data, dGeomID o1, dGeomID o2 )
 
 				// U76 - 290710 - when hit surface that will push borble DOWN, it's not a great character controlling move
 				// so as we're already hacking 65534, we will add a hack to ensure we cannot be pushed down through a floor
-//				contacts [ i ].surface.soft_erp		= 2.0f; // was0.8 but could run into table and fall through floor
-				contacts [ i ].surface.soft_erp		= 1.1f;
+				// Keep soft_erp strictly within ODE's recommended stable range (0.2..0.8) so correction never overshoots into sky-launch
+				contacts [ i ].surface.soft_erp		= 0.5f;
 				if ( contacts [ i ].geom.normal[1] < 0.0f )
 				{
 					// and to help smooth things out, we even off a slight upward force so we can climb it
 					contacts [ i ].geom.normal[1] = 0.001f;
+					const dReal fLenSq = contacts [ i ].geom.normal[0] * contacts [ i ].geom.normal[0]
+									   + contacts [ i ].geom.normal[1] * contacts [ i ].geom.normal[1]
+									   + contacts [ i ].geom.normal[2] * contacts [ i ].geom.normal[2];
+					if ( fLenSq > static_cast<dReal> ( 1e-12f ) )
+					{
+						const dReal fInvLen = static_cast<dReal> ( 1.0f ) / std::sqrt ( fLenSq );
+						contacts [ i ].geom.normal[0] *= fInvLen;
+						contacts [ i ].geom.normal[1] *= fInvLen;
+						contacts [ i ].geom.normal[2] *= fInvLen;
+					}
+					else
+					{
+						contacts [ i ].geom.normal[0] = 0.0f;
+						contacts [ i ].geom.normal[1] = 1.0f;
+						contacts [ i ].geom.normal[2] = 0.0f;
+					}
 				}
 			}
 			else
 			{
 				contacts [ i ].surface.mode			= pObject->iSurfaceMode;
-				contacts [ i ].surface.soft_erp		= pObject->fContactSoftERP;
+				float fSoftERP = pObject->fContactSoftERP;
+				if ( pObject->iSurfaceMode & dContactSoftERP )
+				{
+					if ( !std::isfinite ( fSoftERP ) ) fSoftERP = 0.2f;
+					if ( fSoftERP < 0.0f ) fSoftERP = 0.0f;
+					if ( fSoftERP > 0.8f ) fSoftERP = 0.8f;
+				}
+				contacts [ i ].surface.soft_erp		= fSoftERP;
 			}
 			contacts [ i ].surface.soft_cfm		= pObject->fContactSoftCFM;
 			contacts [ i ].surface.motion1		= pObject->fContactMotion1;
@@ -1504,7 +1558,9 @@ void ODE_SetWorldGravity ( float fX, float fY, float fZ )
 
 void ODE_SetWorldERP ( float fValue )
 {
-	if ( !g_ODEWorld ) return;
+	if ( !g_ODEWorld || !std::isfinite ( fValue ) ) return;
+	if ( fValue < 0.0f ) fValue = 0.0f;
+	if ( fValue > 0.8f ) fValue = 0.8f;
 //	dWorldSetERP ( g_ODEWorld, 0.2f );
 	dWorldSetERP ( g_ODEWorld, fValue );
 }
