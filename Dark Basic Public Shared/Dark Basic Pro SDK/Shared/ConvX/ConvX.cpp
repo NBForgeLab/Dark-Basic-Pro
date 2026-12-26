@@ -10,6 +10,8 @@
 _CrtMemState g_crt_mem_state;
 
 #include "ConvX.h"
+#include "XFileLegacyCompat.h"
+#include <string>
 
 #ifndef DARKSDK_COMPILE
 	#include <initguid.h>
@@ -437,6 +439,55 @@ DARKSDK bool ProduceMaterialIndiceTables ( void )
 	return true;
 }
 
+static void LogConvXDiag ( const char* szStage, const char* szFilename, HRESULT hr )
+{
+	char szMsg [ 512 ];
+	_snprintf_s ( szMsg, sizeof ( szMsg ), _TRUNCATE,
+		"[ConvX] %s failed for '%s' (HRESULT=0x%08lX)\n",
+		szStage, szFilename ? szFilename : "<null>", static_cast<unsigned long> ( hr ) );
+	OutputDebugStringA ( szMsg );
+}
+
+static bool ReadTextXFileIfLegacy ( const char* szFilename, std::string& outNormalized, size_t& outReplaced )
+{
+	outNormalized.clear();
+	outReplaced = 0;
+	if ( !szFilename || !szFilename [ 0 ] )
+		return false;
+
+	FILE* fp = NULL;
+	if ( fopen_s ( &fp, szFilename, "rb" ) != 0 || !fp )
+		return false;
+
+	char header [ 16 ];
+	const size_t nHdr = fread ( header, 1, sizeof ( header ), fp );
+	if ( !dbp::convx::IsTextXFileHeader ( header, nHdr ) )
+	{
+		fclose ( fp );
+		return false;
+	}
+
+	if ( fseek ( fp, 0, SEEK_END ) != 0 )
+	{
+		fclose ( fp );
+		return false;
+	}
+	const long fileSize = ftell ( fp );
+	if ( fileSize < 16 || fseek ( fp, 0, SEEK_SET ) != 0 )
+	{
+		fclose ( fp );
+		return false;
+	}
+
+	std::string raw ( static_cast<size_t> ( fileSize ), '\0' );
+	const size_t nRead = fread ( &raw [ 0 ], 1, raw.size(), fp );
+	fclose ( fp );
+	if ( nRead != raw.size() )
+		return false;
+
+	return dbp::convx::NormalizeLegacyXTextTemplates ( raw.data(), raw.size(), outNormalized, &outReplaced );
+}
+
 DARKSDK bool LoadModelData ( char* szFilename, sFrame* pFrame, bool bAnim )
 {
 	// loads the model data
@@ -452,40 +503,95 @@ DARKSDK bool LoadModelData ( char* szFilename, sFrame* pFrame, bool bAnim )
 	LPCSTR					szTexturePath = "";		// default texture path
 
 	// create the D3DX .X file object (64-bit safe; legacy d3dxof.dll is 32-bit only on Windows)
-	if ( FAILED ( D3DXFileCreate ( &pDXFile ) ) )
+	HRESULT hr = D3DXFileCreate ( &pDXFile );
+	if ( FAILED ( hr ) || !pDXFile )
+	{
+		LogConvXDiag ( "D3DXFileCreate", szFilename, hr );
 		return false;
+	}
 
 	// register the templates from RM
-	if ( FAILED ( pDXFile->RegisterTemplates ( ( LPCVOID ) D3DRM_XTEMPLATES, D3DRM_XTEMPLATE_BYTES ) ) )
+	hr = pDXFile->RegisterTemplates ( ( LPCVOID ) D3DRM_XTEMPLATES, D3DRM_XTEMPLATE_BYTES );
+	if ( FAILED ( hr ) )
 	{
+		LogConvXDiag ( "RegisterTemplates(D3DRM_XTEMPLATES)", szFilename, hr );
 		SAFE_RELEASE ( pDXFile );
 		return false;
 	}
 
-	// create an enumeration object
-	if ( FAILED ( pDXFile->CreateEnumObject ( ( LPCVOID ) szFilename, D3DXF_FILELOAD_FROMFILE, &pDXEnum ) ) )
+	// register XSkinExp templates (XSkinMeshHeader, VertexDuplicationIndices, SkinWeights)
+	hr = pDXFile->RegisterTemplates ( ( LPCVOID ) XSKINEXP_TEMPLATES, static_cast<SIZE_T> ( strlen ( XSKINEXP_TEMPLATES ) ) );
+	if ( FAILED ( hr ) )
 	{
+		LogConvXDiag ( "RegisterTemplates(XSKINEXP_TEMPLATES)", szFilename, hr );
 		SAFE_RELEASE ( pDXFile );
 		return false;
+	}
+
+	// normalize legacy text .X template quirk (MilkShape3D `CSTRING` -> `STRING`) without touching unmodified files
+	std::string normalizedX;
+	size_t replacedCount = 0;
+	if ( ReadTextXFileIfLegacy ( szFilename, normalizedX, replacedCount ) )
+	{
+		char szInfo [ 512 ];
+		_snprintf_s ( szInfo, sizeof ( szInfo ), _TRUNCATE,
+			"[ConvX] Normalized %zu legacy CSTRING template token(s) in '%s'\n",
+			replacedCount, szFilename );
+		OutputDebugStringA ( szInfo );
+
+		D3DXF_FILELOADMEMORY memData;
+		memData.lpMemory = normalizedX.data();
+		memData.dSize    = static_cast<SIZE_T> ( normalizedX.size() );
+		hr = pDXFile->CreateEnumObject ( &memData, D3DXF_FILELOAD_FROMMEMORY, &pDXEnum );
+		if ( FAILED ( hr ) || !pDXEnum )
+		{
+			LogConvXDiag ( "CreateEnumObject(FROMMEMORY)", szFilename, hr );
+			SAFE_RELEASE ( pDXFile );
+			return false;
+		}
+	}
+	else
+	{
+		hr = pDXFile->CreateEnumObject ( ( LPCVOID ) szFilename, D3DXF_FILELOAD_FROMFILE, &pDXEnum );
+		if ( FAILED ( hr ) || !pDXEnum )
+		{
+			LogConvXDiag ( "CreateEnumObject(FROMFILE)", szFilename, hr );
+			SAFE_RELEASE ( pDXFile );
+			return false;
+		}
 	}
 
 	// loop through all top-level objects looking for frames and meshes
 	SIZE_T nChildren = 0;
-	if ( SUCCEEDED ( pDXEnum->GetChildren ( &nChildren ) ) )
+	hr = pDXEnum->GetChildren ( &nChildren );
+	if ( FAILED ( hr ) )
 	{
-		for ( SIZE_T iChild = 0; iChild < nChildren; iChild++ )
-		{
-			if ( FAILED ( pDXEnum->GetChild ( iChild, &pDXData ) ) || !pDXData )
-				continue;
+		LogConvXDiag ( "GetChildren", szFilename, hr );
+		SAFE_RELEASE ( pDXEnum );
+		SAFE_RELEASE ( pDXFile );
+		return false;
+	}
 
-			const bool bOk = ParseXFileData ( pDXData, pFrame, szTexturePath, NULL, NULL, bAnim );
-			SAFE_RELEASE ( pDXData );
-			if ( !bOk )
-			{
-				SAFE_RELEASE ( pDXEnum );
-				SAFE_RELEASE ( pDXFile );
-				return false;
-			}
+	for ( SIZE_T iChild = 0; iChild < nChildren; iChild++ )
+	{
+		hr = pDXEnum->GetChild ( iChild, &pDXData );
+		if ( FAILED ( hr ) || !pDXData )
+		{
+			LogConvXDiag ( "GetChild", szFilename, hr );
+			continue;
+		}
+
+		const bool bOk = ParseXFileData ( pDXData, pFrame, szTexturePath, NULL, NULL, bAnim );
+		SAFE_RELEASE ( pDXData );
+		if ( !bOk )
+		{
+			char szMsg [ 512 ];
+			_snprintf_s ( szMsg, sizeof ( szMsg ), _TRUNCATE,
+				"[ConvX] ParseXFileData failed for '%s' at child %zu\n", szFilename, iChild );
+			OutputDebugStringA ( szMsg );
+			SAFE_RELEASE ( pDXEnum );
+			SAFE_RELEASE ( pDXFile );
+			return false;
 		}
 	}
 

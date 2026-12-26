@@ -7,6 +7,7 @@ add_executable(dbp_tests
     test_structural.cpp
     test_unicode.cpp
     test_raw_input.cpp
+    test_convx_compat.cpp
     test_ast.cpp
     test_diagnostics.cpp
     test_vfs.cpp
@@ -161,6 +162,7 @@ target_include_directories(dbp_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/DBProCompiler/DBPDebugger"
     "${PROJECT_SOURCE_DIR}/DBProCompiler/DBPCompilerEXE"
     "${PROJECT_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Input"
+    "${PROJECT_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/ConvX"
     "${PROJECT_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core"
     "${PROJECT_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error"
     "${DXSDK_INCLUDE_DIR}"
@@ -272,6 +274,7 @@ target_include_directories(dbp_codegen_corpus_runner PRIVATE
     "${PROJECT_SOURCE_DIR}/DBProCompiler/DBPCompiler"
     "${PROJECT_SOURCE_DIR}/DBProCompiler/DBPDebugger"
     "${PROJECT_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Input"
+    "${PROJECT_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/ConvX"
     "${PROJECT_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core"
 )
 if(MSVC)
