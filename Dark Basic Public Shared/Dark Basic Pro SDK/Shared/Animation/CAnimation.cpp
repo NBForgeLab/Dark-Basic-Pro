@@ -162,7 +162,7 @@ DARKSDK void PassCoreData( LPVOID pGlobPtr )
 
 	// setup function pointers
 	#ifndef DARKSDK_COMPILE
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 	#else
 		g_GFX_GetDirect3DDevice = dbGetDirect3DDevice;
 	#endif
@@ -171,12 +171,12 @@ DARKSDK void PassCoreData( LPVOID pGlobPtr )
 
 	// get reference to sprite functions (so we can use polypasting, etc)
 	#ifndef DARKSDK_COMPILE
-		g_Sprite_PasteTextureToRect = ( SPRITE_PasteTextureToRect ) GetProcAddress ( g_pGlob->g_Sprites, "?PasteTextureToRect@@YAXPAUIDirect3DTexture9@@MMUtagRECT@@@Z" );
+		g_Sprite_PasteTextureToRect = ( SPRITE_PasteTextureToRect ) GetProcAddress ( g_pGlob->g_Sprites, "?PasteTextureToRect@@YAXPEAUIDirect3DTexture9@@MMUtagRECT@@@Z" );
 
 		// setup the function pointers for the image library
-		g_Image_GetPointer           = ( IMAGE_RetLPD3DTEX9ParamIntPFN )	GetProcAddress ( g_pGlob->g_Image, "?GetPointer@@YAPAUIDirect3DTexture9@@H@Z" );
-		g_Image_Make                 = ( IMAGE_RetLPD3DTEX9ParamInt3PFN )	GetProcAddress ( g_pGlob->g_Image, "?Make@@YAPAUIDirect3DTexture9@@HHH@Z" );
-		g_Image_MakeUsage            = ( IMAGE_RetLPD3DTEX9ParamInt3DWPFN )	GetProcAddress ( g_pGlob->g_Image, "?MakeUsage@@YAPAUIDirect3DTexture9@@HHHK@Z" );
+		g_Image_GetPointer           = ( IMAGE_RetLPD3DTEX9ParamIntPFN )	GetProcAddress ( g_pGlob->g_Image, "?GetPointer@@YAPEAUIDirect3DTexture9@@H@Z" );
+		g_Image_Make                 = ( IMAGE_RetLPD3DTEX9ParamInt3PFN )	GetProcAddress ( g_pGlob->g_Image, "?Make@@YAPEAUIDirect3DTexture9@@HHH@Z" );
+		g_Image_MakeUsage            = ( IMAGE_RetLPD3DTEX9ParamInt3DWPFN )	GetProcAddress ( g_pGlob->g_Image, "?MakeUsage@@YAPEAUIDirect3DTexture9@@HHHK@Z" );
 		g_Image_GetWidth             = ( RetIntFunctionPointerPFN )			GetProcAddress ( g_pGlob->g_Image, "?GetWidth@@YAHH@Z" );
 		g_Image_GetHeight            = ( RetIntFunctionPointerPFN )			GetProcAddress ( g_pGlob->g_Image, "?GetHeight@@YAHH@Z" );
 		g_Image_GetExist             = ( RetBoolFunctionPointerPFN )		GetProcAddress ( g_pGlob->g_Image, "?GetExist@@YA_NH@Z" );

@@ -117,7 +117,7 @@ DARKSDK void ConstructorD3D ( HINSTANCE hSetup )
 
 
 	#ifndef DARKSDK_COMPILE
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 	#else
 		bFromCore = true;
 		g_GFX_GetDirect3DDevice = dbGetDirect3DDevice;
@@ -198,7 +198,7 @@ DARKSDK void PassCoreData( LPVOID pGlobPtr )
 		g_Types_GetVector					= ( GetVectorPFN )					GetProcAddress ( g_pGlob->g_Vectors, "?GetVector3@@YA?AUD3DXVECTOR3@@H@Z" );
 		g_Types_SetVector					= ( SetVectorPFN )					GetProcAddress ( g_pGlob->g_Vectors, "?SetVector3@@YAXHMMM@Z" );
 		g_Types_GetExist					= ( GetExistPFN )					GetProcAddress ( g_pGlob->g_Vectors, "?GetExist@@YAHH@Z" );
-        g_Basic3D_GetObject                 = ( GetObjectPFN )                  GetProcAddress ( g_pGlob->g_Basic3D, "?GetObjectA@@YAPAUsObject@@H@Z" );
+        g_Basic3D_GetObject                 = ( GetObjectPFN )                  GetProcAddress ( g_pGlob->g_Basic3D, "?GetObjectA@@YAPEAUsObject@@H@Z" );
 	#else
 		g_Types_GetVector = dbGetVector3;
 		g_Types_SetVector = dbSetVector3;

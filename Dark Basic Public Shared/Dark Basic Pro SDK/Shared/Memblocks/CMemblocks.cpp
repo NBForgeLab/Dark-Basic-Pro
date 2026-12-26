@@ -125,24 +125,24 @@ DARKSDK void PassCoreData( LPVOID pGlobPtr )
 	#ifndef DARKSDK_COMPILE
 		if(g_pGlob->g_Bitmap)
 		{
-			g_MEM_GetBitmapData = ( RetVoidGetBitmapDataPFN ) GetProcAddress ( g_pGlob->g_Bitmap, "?GetBitmapData@@YAXHPAK00PAPAD0_N@Z" );
-			g_MEM_SetBitmapData = ( RetVoidSetBitmapDataPFN ) GetProcAddress ( g_pGlob->g_Bitmap, "?SetBitmapData@@YAXHKKKPADK@Z" );
+			g_MEM_GetBitmapData = ( RetVoidGetBitmapDataPFN ) GetProcAddress ( g_pGlob->g_Bitmap, "?GetBitmapData@@YAXHPEAK00PEAPEAD0_N@Z" );
+			g_MEM_SetBitmapData = ( RetVoidSetBitmapDataPFN ) GetProcAddress ( g_pGlob->g_Bitmap, "?SetBitmapData@@YAXHKKKPEADK@Z" );
 		}
 		if(g_pGlob->g_Image)
 		{
-			g_MEM_GetImageData = ( RetVoidGetBitmapDataPFN ) GetProcAddress ( g_pGlob->g_Image, "?GetImageData@@YAXHPAK00PAPAD0_N@Z" );
-			g_MEM_SetImageData = ( RetVoidSetBitmapDataPFN ) GetProcAddress ( g_pGlob->g_Image, "?SetImageData@@YAXHKKKPADK@Z" );
+			g_MEM_GetImageData = ( RetVoidGetBitmapDataPFN ) GetProcAddress ( g_pGlob->g_Image, "?GetImageData@@YAXHPEAK00PEAPEAD0_N@Z" );
+			g_MEM_SetImageData = ( RetVoidSetBitmapDataPFN ) GetProcAddress ( g_pGlob->g_Image, "?SetImageData@@YAXHKKKPEADK@Z" );
 		}
 		if(g_pGlob->g_Sound)
 		{
 			// mike - 300305 - updated function pointer
-			g_MEM_GetSoundData = ( RetVoidGetSoundDataPFN ) GetProcAddress ( g_pGlob->g_Sound, "?GetSoundData@@YAXHPAK00PAPAD0_NPAUtWAVEFORMATEX@@@Z" );
-			g_MEM_SetSoundData = ( RetVoidSetSoundDataPFN ) GetProcAddress ( g_pGlob->g_Sound, "?SetSoundData@@YAXHKKKPADKUtWAVEFORMATEX@@@Z" );
+			g_MEM_GetSoundData = ( RetVoidGetSoundDataPFN ) GetProcAddress ( g_pGlob->g_Sound, "?GetSoundData@@YAXHPEAK00PEAPEAD0_NPEAUtWAVEFORMATEX@@@Z" );
+			g_MEM_SetSoundData = ( RetVoidSetSoundDataPFN ) GetProcAddress ( g_pGlob->g_Sound, "?SetSoundData@@YAXHKKKPEADKUtWAVEFORMATEX@@@Z" );
 		}
 		if(g_pGlob->g_Basic3D)
 		{
-			g_MEM_GetMeshData = ( RetVoidGetMeshDataPFN ) GetProcAddress ( g_pGlob->g_Basic3D, "?GetMeshData@@YAXHPAK00PAPAD0_N@Z" );
-			g_MEM_SetMeshData = ( RetVoidSetMeshDataPFN ) GetProcAddress ( g_pGlob->g_Basic3D, "?SetMeshData@@YAXHKKPADK@Z" );
+			g_MEM_GetMeshData = ( RetVoidGetMeshDataPFN ) GetProcAddress ( g_pGlob->g_Basic3D, "?GetMeshData@@YAXHPEAK00PEAPEAD0_N@Z" );
+			g_MEM_SetMeshData = ( RetVoidSetMeshDataPFN ) GetProcAddress ( g_pGlob->g_Basic3D, "?SetMeshData@@YAXHKKPEADK@Z" );
 		}
 	#else
 		g_MEM_GetBitmapData = dbGetBitmapData;

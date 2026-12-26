@@ -112,14 +112,14 @@ DARKSDK void ConstructorD3D ( HINSTANCE hSetup, HINSTANCE hImage )
 	#endif
 
 	#ifndef DARKSDK_COMPILE
-		g_Image_Constructor          = ( IMAGE_RetVoidParamVoidPFN )		GetProcAddress ( hImage, "?Constructor@@YAXXZ" );
+		g_Image_Constructor          = ( IMAGE_RetVoidParamVoidPFN )		GetProcAddress ( hImage, "?Constructor@@YAXPEAUHINSTANCE__@@@Z" );
 		g_Image_Destructor           = ( IMAGE_RetVoidParamVoidPFN )		GetProcAddress ( hImage, "?Destructor@@YAXXZ" );
 
-		g_Image_Load	             = ( IMAGE_RetBoolParamIntPCharPFN )	GetProcAddress ( hImage, "?Load@@YA_NHPAD@Z" );
-		g_Image_Save	             = ( IMAGE_RetBoolParamIntPCharPFN )	GetProcAddress ( hImage, "?Save@@YA_NHPAD@Z" );
+		g_Image_Load	             = ( IMAGE_RetBoolParamIntPCharPFN )	GetProcAddress ( hImage, "?Load@@YA_NPEADH@Z" );
+		g_Image_Save	             = ( IMAGE_RetBoolParamIntPCharPFN )	GetProcAddress ( hImage, "?Save@@YA_NPEADH@Z" );
 		g_Image_Delete	             = ( IMAGE_RetVoidParamIntPFN )			GetProcAddress ( hImage, "?Delete@@YAXH@Z" );
 
-		g_Image_GetPointer           = ( IMAGE_RetLPD3DTEX9ParamIntPFN )	GetProcAddress ( hImage, "?GetPointer@@YAPAUIDirect3DTexture9@@H@Z" );
+		g_Image_GetPointer           = ( IMAGE_RetLPD3DTEX9ParamIntPFN )	GetProcAddress ( hImage, "?GetPointer@@YAPEAUIDirect3DTexture9@@H@Z" );
 		g_Image_GetWidth             = ( IMAGE_RetIntParamIntPFN )			GetProcAddress ( hImage, "?GetWidth@@YAHH@Z" );
 		g_Image_GetHeight            = ( IMAGE_RetIntParamIntPFN )			GetProcAddress ( hImage, "?GetHeight@@YAHH@Z" );
 		g_Image_GetExist             = ( IMAGE_RetBoolParamIntPFN )			GetProcAddress ( hImage, "?GetExist@@YA_NH@Z" );
@@ -139,7 +139,7 @@ DARKSDK void ConstructorD3D ( HINSTANCE hSetup, HINSTANCE hImage )
 		g_Image_SetColorKey          = ( IMAGE_RetVoidParamInt4PFN )		GetProcAddress ( hImage, "?SetColorKey@@YAXHHH@Z" );
 		g_Image_SetTranslucency      = ( IMAGE_RetVoidParamInt2PFN )		GetProcAddress ( hImage, "?SetTranslucency@@YAXHH@Z" );
 
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 	#else
 		g_GFX_GetDirect3DDevice = dbGetDirect3DDevice;
 

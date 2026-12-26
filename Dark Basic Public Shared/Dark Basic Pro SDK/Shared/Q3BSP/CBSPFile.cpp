@@ -189,7 +189,7 @@ void Constructor ( HINSTANCE hSetup, HINSTANCE hImage, HINSTANCE hCamera, HINSTA
 {
 	// get function pointers
 	#ifndef DARKSDK_COMPILE
-		g_Setup_GetDirect3DDevice		= ( RetD3DFunctionPointerPFN )  GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_Setup_GetDirect3DDevice		= ( RetD3DFunctionPointerPFN )  GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 		g_Camera_Position               = ( CAMERA_Int1Float3PFN )		GetProcAddress ( hCamera, "?Position@@YAXHMMM@Z" );
 		
 		g_Camera_GetXPosition			= ( CAMERA_GetFloatPFN )		GetProcAddress ( hCamera, "?GetXPosition@@YAMH@Z" );
@@ -266,7 +266,7 @@ void PassCoreData( LPVOID pGlobPtr )
 
 	#ifndef DARKSDK_COMPILE
 		// get function pointers
-		g_Setup_GetDirect3DDevice		= ( RetD3DFunctionPointerPFN )  GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_Setup_GetDirect3DDevice		= ( RetD3DFunctionPointerPFN )  GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 		g_Camera_Position               = ( CAMERA_Int1Float3PFN )		GetProcAddress ( g_pGlob->g_Camera3D, "?Position@@YAXHMMM@Z" );
 		g_Camera_GetXPosition			= ( CAMERA_GetFloatPFN )		GetProcAddress ( g_pGlob->g_Camera3D, "?GetXPosition@@YAMH@Z" );
 		g_Camera_GetYPosition			= ( CAMERA_GetFloatPFN )		GetProcAddress ( g_pGlob->g_Camera3D, "?GetYPosition@@YAMH@Z" );
@@ -282,11 +282,11 @@ void PassCoreData( LPVOID pGlobPtr )
 		g_Object_GetZPosition			= ( CAMERA_GetFloatPFN )		GetProcAddress ( g_pGlob->g_Basic3D, "?GetZPosition@@YAMH@Z" );
 
 		// get Q1and2BSP function pointers
-		g_Q2BSP_Constructor					 = ( BSP_Constructor )				GetProcAddress ( g_pGlob->g_Q2BSP, "?Constructor@@YAXPAUHINSTANCE__@@000@Z" );
+		g_Q2BSP_Constructor					 = ( BSP_Constructor )				GetProcAddress ( g_pGlob->g_Q2BSP, "?Constructor@@YAXPEAUHINSTANCE__@@000@Z" );
 		g_Q2BSP_Destructor					 = ( BSP_Destructor )				GetProcAddress ( g_pGlob->g_Q2BSP, "?Destructor@@YAXXZ" );
-		g_Q2BSP_PassCoreData				 = ( RetVoidFCoreDataPFN )			GetProcAddress ( g_pGlob->g_Q2BSP, "?PassCoreData@@YAXPAX@Z" );
+		g_Q2BSP_PassCoreData				 = ( RetVoidFCoreDataPFN )			GetProcAddress ( g_pGlob->g_Q2BSP, "?PassCoreData@@YAXPEAX@Z" );
 
-		g_Q2BSP_Load						 = ( BSP_Load )						GetProcAddress ( g_pGlob->g_Q2BSP, "?Load@@YA_NPAD0@Z" );
+		g_Q2BSP_Load						 = ( BSP_Load )						GetProcAddress ( g_pGlob->g_Q2BSP, "?Load@@YA_NPEAD0@Z" );
 		g_Q2BSP_Update						 = ( BSP_Update )					GetProcAddress ( g_pGlob->g_Q2BSP, "?Update@@YAXXZ" );
 		g_Q2BSP_Delete						 = ( BSP_Delete )					GetProcAddress ( g_pGlob->g_Q2BSP, "?DeleteEx@@YAXXZ" );
 		g_Q2BSP_SetupCameraCollision		 = ( BSP_SetupCameraCollision )		GetProcAddress ( g_pGlob->g_Q2BSP, "?SetupCameraCollision@@YAXHHMH@Z" );
@@ -304,10 +304,10 @@ void PassCoreData( LPVOID pGlobPtr )
 		g_Q2BSP_SetHardwareMultiTexturingOn  = ( BSP_Start )					GetProcAddress ( g_pGlob->g_Q2BSP, "?SetHardwareMultiTexturingOn@@YAXXZ" );
 
 		// get OwnBSP function pointers
-		g_OwnBSP_Constructor			  = ( BSP_Constructor )				GetProcAddress ( g_pGlob->g_OwnBSP, "?Constructor@@YAXPAUHINSTANCE__@@000@Z" );
+		g_OwnBSP_Constructor			  = ( BSP_Constructor )				GetProcAddress ( g_pGlob->g_OwnBSP, "?Constructor@@YAXPEAUHINSTANCE__@@000@Z" );
 		g_OwnBSP_Destructor				  = ( BSP_Destructor )				GetProcAddress ( g_pGlob->g_OwnBSP, "?Destructor@@YAXXZ" );
-		g_OwnBSP_PassCoreData			  = ( RetVoidFCoreDataPFN )			GetProcAddress ( g_pGlob->g_OwnBSP, "?PassCoreData@@YAXPAX@Z" );
-		g_OwnBSP_Load					  = ( BSPOwn_Load )					GetProcAddress ( g_pGlob->g_OwnBSP, "?Load@@YA_NPAD@Z" );
+		g_OwnBSP_PassCoreData			  = ( RetVoidFCoreDataPFN )			GetProcAddress ( g_pGlob->g_OwnBSP, "?PassCoreData@@YAXPEAX@Z" );
+		g_OwnBSP_Load					  = ( BSPOwn_Load )					GetProcAddress ( g_pGlob->g_OwnBSP, "?Load@@YA_NPEAD@Z" );
 		g_OwnBSP_Update					  = ( BSP_Update )					GetProcAddress ( g_pGlob->g_OwnBSP, "?Update@@YAXXZ" );
 		g_OwnBSP_Delete					  = ( BSP_Delete )					GetProcAddress ( g_pGlob->g_OwnBSP, "?DeleteEx@@YAXXZ" );
 		g_OwnBSP_SetupCameraCollision	  = ( BSP_SetupCameraCollision )	GetProcAddress ( g_pGlob->g_OwnBSP, "?SetupCameraCollision@@YAXHHMH@Z" );

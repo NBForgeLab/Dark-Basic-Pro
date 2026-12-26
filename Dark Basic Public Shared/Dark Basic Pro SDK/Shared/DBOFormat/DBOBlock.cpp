@@ -1883,7 +1883,7 @@ DARKSDK_DLL bool DBOConvertObjectToBlock ( sObject* pObject, DWORD_PTR* ppBlock,
 	if ( !ScanObject ( pObject, &pBlock, &dwBytePosition ) )
 	{
 		// could not parse object
-		SAFE_DELETE(pBlock);
+		SAFE_DELETE_ARRAY(pBlockBase);
 		return false;
 	}
 

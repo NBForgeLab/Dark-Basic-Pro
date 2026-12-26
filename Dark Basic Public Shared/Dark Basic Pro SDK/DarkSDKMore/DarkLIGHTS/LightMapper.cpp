@@ -37,7 +37,7 @@ DARKSDK void ReceiveCoreDataPtr ( LPVOID pCore )
 	g_pGlob = (GlobStruct*)pCore;
 	if ( g_pGlob && g_pGlob->g_GFX )
 	{
-		GFX_GetDirect3DDevicePFN pFn = (GFX_GetDirect3DDevicePFN)GetProcAddress( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		GFX_GetDirect3DDevicePFN pFn = (GFX_GetDirect3DDevicePFN)GetProcAddress( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 		if ( pFn )
 			m_pD3D = pFn();
 	}

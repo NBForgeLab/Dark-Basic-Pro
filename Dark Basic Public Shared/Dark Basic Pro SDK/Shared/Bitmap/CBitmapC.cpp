@@ -165,10 +165,10 @@ DARKSDK void PassCoreData( LPVOID pGlobPtr )
 	#ifndef DARKSDK_COMPILE
 	{
 		// D3D
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 
 		// Camera Ptr
-		g_Camera3D_GetInternalData = ( CAMERA3D_GetInternalDataPFN )	GetProcAddress ( g_pGlob->g_Camera3D, "?GetInternalData@@YAPAXH@Z" );
+		g_Camera3D_GetInternalData = ( CAMERA3D_GetInternalDataPFN )	GetProcAddress ( g_pGlob->g_Camera3D, "?GetInternalData@@YAPEAXH@Z" );
 	}
 	#else
 	{

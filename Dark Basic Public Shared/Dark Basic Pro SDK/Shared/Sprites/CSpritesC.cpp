@@ -179,20 +179,20 @@ DARKSDK void Constructor ( HINSTANCE hSetup, HINSTANCE hImage )
 
 	#ifndef DARKSDK_COMPILE
 		// setup the function pointers for the setup library
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 		//m_pD3D                  = g_GFX_GetDirect3DDevice ( );
 
 		// setup the function pointers for the image library
-		g_Image_GetPointer           = ( IMAGE_RetLPD3DTEX9ParamIntPFN )	GetProcAddress ( hImage, "?GetPointer@@YAPAUIDirect3DTexture9@@H@Z" );
+		g_Image_GetPointer           = ( IMAGE_RetLPD3DTEX9ParamIntPFN )	GetProcAddress ( hImage, "?GetPointer@@YAPEAUIDirect3DTexture9@@H@Z" );
 
-		g_Image_Constructor          = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Constructor@@YAXPAUHINSTANCE__@@@Z" );
+		g_Image_Constructor          = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Constructor@@YAXPEAUHINSTANCE__@@@Z" );
 		g_Image_Destructor           = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Destructor@@YAXXZ" );
 
 
-		g_Image_Load                 = ( RetBoolFunctionPointerPFN )		GetProcAddress ( hImage, "?Load@@YA_NPADH@Z" );
-		g_Image_Save                 = ( RetBoolFunctionPointerPFN )		GetProcAddress ( hImage, "?Save@@YA_NHPAD@Z" );
+		g_Image_Load                 = ( RetBoolFunctionPointerPFN )		GetProcAddress ( hImage, "?Load@@YA_NPEADH@Z" );
+		g_Image_Save                 = ( RetBoolFunctionPointerPFN )		GetProcAddress ( hImage, "?Save@@YA_NPEADH@Z" );
 		g_Image_Delete               = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Delete@@YAXH@Z" );
-		g_Image_Make                 = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Make@@YAXHHH@Z" );
+		g_Image_Make                 = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Make@@YAPEAUIDirect3DTexture9@@HHH@Z" );
 		
 		g_Image_GetWidth             = ( RetIntFunctionPointerPFN )			GetProcAddress ( hImage, "?GetWidth@@YAHH@Z" );
 		g_Image_GetHeight            = ( RetIntFunctionPointerPFN )			GetProcAddress ( hImage, "?GetHeight@@YAHH@Z" );
@@ -206,7 +206,7 @@ DARKSDK void Constructor ( HINSTANCE hSetup, HINSTANCE hImage )
 		g_Image_Lock                 = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Lock@@YAXH@Z" );
 		g_Image_Unlock               = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Unlock@@YAXH@Z" );
 		g_Image_Write                = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Write@@YAXHHHHHHH@Z" );
-		g_Image_Get                  = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Get@@YAXHHHPAH00@Z" );
+		g_Image_Get                  = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Get@@YAXHHHPEAH00@Z" );
 
 		g_Image_SetMipmapMode        = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?SetMipmapMode@@YAX_N@Z" );
 		g_Image_SetMipmapType        = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?SetMipmapType@@YAXH@Z" );
@@ -216,12 +216,12 @@ DARKSDK void Constructor ( HINSTANCE hSetup, HINSTANCE hImage )
 		g_Image_SetColorKey          = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?SetColorKey@@YAXHHH@Z" );
 		g_Image_SetTranslucency      = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?SetTranslucency@@YAXHH@Z" );
 
-		g_Image_LoadSpecial      = ( RetLoadSpecialPFN )		GetProcAddress ( hImage, "?Load@@YA_NPADHH_N@Z" );
+		g_Image_LoadSpecial      = ( RetLoadSpecialPFN )		GetProcAddress ( hImage, "?Load@@YA_NPEADHH_NH@Z" );
 
-		g_Image_LoadEx      = ( IMAGE_LoadExPFN )		GetProcAddress ( hImage, "?LoadEx@@YAXPADH@Z" );
+		g_Image_LoadEx      = ( IMAGE_LoadExPFN )		GetProcAddress ( hImage, "?LoadEx@@YAXPEADH@Z" );
 
 		// mike - 011105 - reference 1 to 1 for animated sprites
-		g_ImageLoadAnimated      = ( LoadAnimatedPFN )		GetProcAddress ( hImage, "?LoadEx@@YAXPADHH@Z" );
+		g_ImageLoadAnimated      = ( LoadAnimatedPFN )		GetProcAddress ( hImage, "?LoadEx@@YAXPEADHH@Z" );
 	#else
 		g_GFX_GetDirect3DDevice = dbGetDirect3DDevice;
 

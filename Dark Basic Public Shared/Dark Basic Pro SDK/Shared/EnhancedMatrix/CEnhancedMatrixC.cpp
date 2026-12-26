@@ -51,7 +51,7 @@ void Constructor ( HINSTANCE hSetup, HINSTANCE hImage, HINSTANCE hCamera )
 		hImage = LoadLibrary ( "DBProImageDebug.dll" );		// load the image library
 	}
 
-	g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+	g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 	m_pD3D                  = g_GFX_GetDirect3DDevice ( );
 
 	g_Camera_GetXPosition			= ( CAMERA_GetFloatPFN )    GetProcAddress ( hCamera, "?GetXPosition@@YAMH@Z" );
@@ -59,7 +59,7 @@ void Constructor ( HINSTANCE hSetup, HINSTANCE hImage, HINSTANCE hCamera )
 	g_Camera_GetZPosition			= ( CAMERA_GetFloatPFN )    GetProcAddress ( hCamera, "?GetZPosition@@YAMH@Z" );
 	g_Camera_SetAutoCam				= ( CAMERA3D_RetVoidParamFloat4PFN ) GetProcAddress ( hCamera, "?SetAutoCam@@YAXMMMM@Z" );
 
-	g_Image_GetPointer				= ( IMAGE_RetLPD3DTEX9ParamIntPFN )	GetProcAddress ( hImage, "?GetPointer@@YAPAUIDirect3DTexture9@@H@Z" );
+	g_Image_GetPointer				= ( IMAGE_RetLPD3DTEX9ParamIntPFN )	GetProcAddress ( hImage, "?GetPointer@@YAPEAUIDirect3DTexture9@@H@Z" );
 
 	// Default Camera
 	#if DB_PRO

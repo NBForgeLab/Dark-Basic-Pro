@@ -101,15 +101,15 @@ DARKSDK void ConstructorD3D ( HINSTANCE hSetup, HINSTANCE hImage )
 
 	// setup function pointers for the image library
 	#ifndef DARKSDK_COMPILE
-		g_Image_GetPointer      = ( IMAGE_RetLPD3DTEX9ParamIntPFN )	GetProcAddress ( hImage, "?GetPointer@@YAPAUIDirect3DTexture9@@H@Z" );
+		g_Image_GetPointer      = ( IMAGE_RetLPD3DTEX9ParamIntPFN )	GetProcAddress ( hImage, "?GetPointer@@YAPEAUIDirect3DTexture9@@H@Z" );
 
-		g_Image_Constructor     = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Constructor@@YAXPAUHINSTANCE__@@@Z" );
+		g_Image_Constructor     = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Constructor@@YAXPEAUHINSTANCE__@@@Z" );
 		g_Image_Destructor      = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Destructor@@YAXXZ" );
 
-		g_Image_Load            = ( RetBoolFunctionPointerPFN )		GetProcAddress ( hImage, "?Load@@YA_NPADH@Z" );
-		g_Image_Save            = ( RetBoolFunctionPointerPFN )		GetProcAddress ( hImage, "?Save@@YA_NHPAD@Z" );
+		g_Image_Load            = ( RetBoolFunctionPointerPFN )		GetProcAddress ( hImage, "?Load@@YA_NPEADH@Z" );
+		g_Image_Save            = ( RetBoolFunctionPointerPFN )		GetProcAddress ( hImage, "?Save@@YA_NPEADH@Z" );
 		g_Image_Delete          = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Delete@@YAXH@Z" );
-		g_Image_Make            = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Make@@YAXHHH@Z" );
+		g_Image_Make            = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Make@@YAPEAUIDirect3DTexture9@@HHH@Z" );
 		g_Image_Stretch         = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Stretch@@YAXHHH@Z" );
 			
 		g_Image_GetWidth        = ( RetIntFunctionPointerPFN )		GetProcAddress ( hImage, "?GetWidth@@YAHH@Z" );
@@ -122,7 +122,7 @@ DARKSDK void ConstructorD3D ( HINSTANCE hSetup, HINSTANCE hImage )
 		g_Image_Lock            = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Lock@@YAXH@Z" );
 		g_Image_Unlock          = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Unlock@@YAXH@Z" );
 		g_Image_Write           = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Write@@YAXHHHHHHH@Z" );
-		g_Image_Get             = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Get@@YAXHHHPAH00@Z" );
+		g_Image_Get             = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?Get@@YAXHHHPEAH00@Z" );
 
 		g_Image_SetMipmapMode   = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?SetMipmapMode@@YAX_N@Z" );
 		g_Image_SetMipmapType   = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?SetMipmapType@@YAXH@Z" );
@@ -133,7 +133,7 @@ DARKSDK void ConstructorD3D ( HINSTANCE hSetup, HINSTANCE hImage )
 		g_Image_SetTranslucency = ( RetVoidFunctionPointerPFN )		GetProcAddress ( hImage, "?SetTranslucency@@YAXHH@Z" );
 
 		// setup function pointers for the setup library
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 	#else
 		g_GFX_GetDirect3DDevice = dbGetDirect3DDevice;
 

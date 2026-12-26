@@ -119,7 +119,7 @@ DARKSDK void ConstructorD3D ( HINSTANCE hSetup, HINSTANCE hImage )
 	// link in the functions, for this DLL we only need to be able to access
 	// the direct 3D device so we only link into 1 function
 	#ifndef DARKSDK_COMPILE
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 	#else
 		g_GFX_GetDirect3DDevice = dbGetDirect3DDevice;
 	#endif
@@ -133,11 +133,11 @@ DARKSDK void ConstructorD3D ( HINSTANCE hSetup, HINSTANCE hImage )
 	// link up image functions
 	#ifndef DARKSDK_COMPILE
 		g_Image_Delete	             = ( IMAGE_RetVoidParamIntPFN )			GetProcAddress ( hImage, "?Delete@@YAXH@Z" );
-		g_Image_MakeRenderTarget     = ( IMAGE_RetVoidParamInt3D3DFPFN )	GetProcAddress ( hImage, "?MakeRenderTarget@@YAPAUIDirect3DTexture9@@HHHW4_D3DFORMAT@@@Z" );
-		g_Image_MakeJustFormat       = ( IMAGE_RetVoidParamInt3D3DFPFN )	GetProcAddress ( hImage, "?MakeJustFormat@@YAPAUIDirect3DTexture9@@HHHW4_D3DFORMAT@@@Z" );
+		g_Image_MakeRenderTarget     = ( IMAGE_RetVoidParamInt3D3DFPFN )	GetProcAddress ( hImage, "?MakeRenderTarget@@YAPEAUIDirect3DTexture9@@HHHW4_D3DFORMAT@@@Z" );
+		g_Image_MakeJustFormat       = ( IMAGE_RetVoidParamInt3D3DFPFN )	GetProcAddress ( hImage, "?MakeJustFormat@@YAPEAUIDirect3DTexture9@@HHHW4_D3DFORMAT@@@Z" );
 		g_Image_GetExist             = ( IMAGE_RetBoolParamIntPFN )			GetProcAddress ( hImage, "?GetExist@@YA_NH@Z" );
-		g_Image_GetCubeFace          = ( IMAGE_RetVoidParamGetICUBEIPFN )	GetProcAddress ( hImage, "?GetCubeFace@@YAXHPAPAUIDirect3DCubeTexture9@@PAH@Z" );
-		g_Image_GetPointer           = ( IMAGE_RetLPD3DTEX9ParamIntPFN )	GetProcAddress ( hImage, "?GetPointer@@YAPAUIDirect3DTexture9@@H@Z" );
+		g_Image_GetCubeFace          = ( IMAGE_RetVoidParamGetICUBEIPFN )	GetProcAddress ( hImage, "?GetCubeFace@@YAXHPEAPEAUIDirect3DCubeTexture9@@PEAH@Z" );
+		g_Image_GetPointer           = ( IMAGE_RetLPD3DTEX9ParamIntPFN )	GetProcAddress ( hImage, "?GetPointer@@YAPEAUIDirect3DTexture9@@H@Z" );
 	#else
 		g_Image_Delete	             = dbDeleteImage;
 		g_Image_MakeRenderTarget     = dbMakeImageRenderTarget;
@@ -276,7 +276,7 @@ DARKSDK void PassCoreData( LPVOID pGlobPtr )
 		g_Types_GetExist					= ( GetExistPFN )					GetProcAddress ( g_pGlob->g_Vectors, "?GetExist@@YAHH@Z" );
 
 		// link up object ptr function
-		g_Basic3D_GetInternalData = ( BASIC3D_GetInternalDataPFN )	GetProcAddress ( g_pGlob->g_Basic3D, "?GetInternalData@@YAPAXH@Z" );
+		g_Basic3D_GetInternalData = ( BASIC3D_GetInternalDataPFN )	GetProcAddress ( g_pGlob->g_Basic3D, "?GetInternalData@@YAPEAXH@Z" );
 	#else
 
 		

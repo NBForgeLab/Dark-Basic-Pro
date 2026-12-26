@@ -180,7 +180,7 @@ void ReceiveCoreDataPtr ( LPVOID pCore )
 {
 	g_pGlobal = ( GlobStruct* ) pCore;
 	g_pGlob = g_pGlobal;
-	dbGetObject=(t_dbGetObject)GetProcAddress( g_pGlob->g_Basic3D , "?GetObjectA@@YAPAUsObject@@H@Z" );
+	dbGetObject=(t_dbGetObject)GetProcAddress( g_pGlob->g_Basic3D , "?GetObjectA@@YAPEAUsObject@@H@Z" );
 }
 
 void ODE_AddObject ( int iID, sObject* pObject, btRigidBody* body, int iIsDynamic, btDefaultMotionState* myMotionState, bool bCapsuleMode = false, bool bBouyant = false, LPVOID pMem1 = NULL, LPVOID pMem2 = NULL, float fScaled = 1.0f, float fRaised = 1.0f )
@@ -286,11 +286,11 @@ void ODE_Start ( void )
 	ragdollManager = new DBProRagdollManager();
 
 	// link to required Basic3D functions
-	g_pfnGetObject				= ( pfnGetObject				) GetProcAddress ( g_pGlobal->g_Basic3D, "?GetObjectA@@YAPAUsObject@@H@Z" );
-	g_pfnGetFVFOffsetMap		= ( pfnGetFVFOffsetMap			) GetProcAddress ( g_pGlobal->g_Basic3D, "?GetFVFOffsetMap@@YA_NPAUsMesh@@PAUsOffsetMap@@@Z" );
-	g_pfnCalculateMeshBounds	= ( pfnCalculateMeshBounds		) GetProcAddress ( g_pGlobal->g_Basic3D, "?CalculateMeshBounds@@YA_NPAUsMesh@@@Z" );
-	g_pfnCalcObjectWorld		= ( pfnCalcObjectWorld			) GetProcAddress ( g_pGlobal->g_Basic3D, "?CalcObjectWorld@@YA_NPAUsObject@@@Z" );
-	g_pfnMakeMeshFromOtherMesh	= ( pfnMakeMeshFromOtherMesh	) GetProcAddress ( g_pGlobal->g_Basic3D, "?MakeMeshFromOtherMesh@@YA_N_NPAUsMesh@@1PAUD3DXMATRIX@@@Z" );
+	g_pfnGetObject				= ( pfnGetObject				) GetProcAddress ( g_pGlobal->g_Basic3D, "?GetObjectA@@YAPEAUsObject@@H@Z" );
+	g_pfnGetFVFOffsetMap		= ( pfnGetFVFOffsetMap			) GetProcAddress ( g_pGlobal->g_Basic3D, "?GetFVFOffsetMap@@YA_NPEAUsMesh@@PEAUsOffsetMap@@@Z" );
+	g_pfnCalculateMeshBounds	= ( pfnCalculateMeshBounds		) GetProcAddress ( g_pGlobal->g_Basic3D, "?CalculateMeshBounds@@YA_NPEAUsMesh@@@Z" );
+	g_pfnCalcObjectWorld		= ( pfnCalcObjectWorld			) GetProcAddress ( g_pGlobal->g_Basic3D, "?CalcObjectWorld@@YA_NPEAUsObject@@@Z" );
+	g_pfnMakeMeshFromOtherMesh	= ( pfnMakeMeshFromOtherMesh	) GetProcAddress ( g_pGlobal->g_Basic3D, "?MakeMeshFromOtherMesh@@YA_N_NPEAUsMesh@@1PEAUD3DXMATRIX@@@Z" );
 	g_pfnPositionObject			= ( pfnPositionObject			) GetProcAddress ( g_pGlobal->g_Basic3D, "?Position@@YAXHMMM@Z" );
 	g_pfnRotateObject			= ( pfnRotateObject				) GetProcAddress ( g_pGlobal->g_Basic3D, "?Rotate@@YAXHMMM@Z" );
 	g_pfnMakeObjectBox			= ( pfnMakeObjectBox			) GetProcAddress ( g_pGlobal->g_Basic3D, "?MakeBox@@YAXHMMM@Z" );

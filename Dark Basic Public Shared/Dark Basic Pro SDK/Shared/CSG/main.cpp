@@ -54,7 +54,7 @@ void ConstructorCSG ( HINSTANCE hSetup )
 	}
 
 	// setup function pointers
-	g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+	g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 	lpDevice                  = g_GFX_GetDirect3DDevice ( );
 
 	g_iProgress = 0;

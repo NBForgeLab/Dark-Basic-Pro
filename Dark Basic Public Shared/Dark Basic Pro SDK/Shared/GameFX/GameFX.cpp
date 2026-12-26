@@ -103,9 +103,9 @@ void ReceiveCoreDataPtr ( LPVOID pCore )
 	B3D_SetNodeTreeTextureMode				= ( tSetNodeTreeTextureMode )				GetProcAddress ( g_pGlob->g_Basic3D, "?GFSetNodeTreeTextureMode@@YAXH@Z" );
 	B3D_DisableNodeTreeOcclusion			= ( tDisableNodeTreeOcclusion )				GetProcAddress ( g_pGlob->g_Basic3D, "?GFDisableNodeTreeOcclusion@@YAXXZ" );
 	B3D_EnableNodeTreeOcclusion				= ( tEnableNodeTreeOcclusion )				GetProcAddress ( g_pGlob->g_Basic3D, "?GFEnableNodeTreeOcclusion@@YAXXZ" );
-	B3D_SaveNodeTreeObjects					= ( tSaveNodeTreeObjects )					GetProcAddress ( g_pGlob->g_Basic3D, "?GFSaveNodeTreeObjects@@YAXPAD@Z" );
-	B3D_SetNodeTreeEffectTechnique			= ( tSetNodeTreeEffectTechnique )			GetProcAddress ( g_pGlob->g_Basic3D, "?GFSetNodeTreeEffectTechnique@@YAXPAD@Z" );
-	B3D_LoadNodeTreeObjects					= ( tLoadNodeTreeObjects )					GetProcAddress ( g_pGlob->g_Basic3D, "?GFLoadNodeTreeObjects@@YAXPADH@Z" );
+	B3D_SaveNodeTreeObjects					= ( tSaveNodeTreeObjects )					GetProcAddress ( g_pGlob->g_Basic3D, "?GFSaveNodeTreeObjects@@YAXPEAD@Z" );
+	B3D_SetNodeTreeEffectTechnique			= ( tSetNodeTreeEffectTechnique )			GetProcAddress ( g_pGlob->g_Basic3D, "?GFSetNodeTreeEffectTechnique@@YAXPEAD@Z" );
+	B3D_LoadNodeTreeObjects					= ( tLoadNodeTreeObjects )					GetProcAddress ( g_pGlob->g_Basic3D, "?GFLoadNodeTreeObjects@@YAXPEADH@Z" );
 	B3D_AttachObjectToNodeTree				= ( tAttachObjectToNodeTree )				GetProcAddress ( g_pGlob->g_Basic3D, "?GFAttachObjectToNodeTree@@YAXH@Z" );
 	B3D_DetachObjectFromNodeTree			= ( tDetachObjectFromNodeTree )				GetProcAddress ( g_pGlob->g_Basic3D, "?GFDetachObjectFromNodeTree@@YAXH@Z" );
 	B3D_SetNodeTreePortalsOn				= ( tSetNodeTreePortalsOn )					GetProcAddress ( g_pGlob->g_Basic3D, "?GFSetNodeTreePortalsOn@@YAXXZ" );
@@ -143,7 +143,7 @@ void ReceiveCoreDataPtr ( LPVOID pCore )
 	B3D_AddStaticObjectsToLightMapPool		= ( tAddStaticObjectsToLightMapPool )		GetProcAddress ( g_pGlob->g_Basic3D, "?GFAddStaticObjectsToLightMapPool@@YAXXZ" );
 	B3D_AddLightMapLight					= ( tAddLightMapLight )						GetProcAddress ( g_pGlob->g_Basic3D, "?GFAddLightMapLight@@YAXMMMMMMMMH@Z" );
 	B3D_FlushLightMapLights					= ( tFlushLightMapLights )					GetProcAddress ( g_pGlob->g_Basic3D, "?GFFlushLightMapLights@@YAXXZ" );
-	B3D_CreateLightMaps						= ( tCreateLightMaps )						GetProcAddress ( g_pGlob->g_Basic3D, "?GFCreateLightMaps@@YAXHHPAD@Z" );
+	B3D_CreateLightMaps						= ( tCreateLightMaps )						GetProcAddress ( g_pGlob->g_Basic3D, "?GFCreateLightMaps@@YAXHHPEAD@Z" );
 	B3D_SetGlobalShadowsOn					= ( tSetGlobalShadowsOn )					GetProcAddress ( g_pGlob->g_Basic3D, "?GFSetGlobalShadowsOn@@YAXXZ" );
 	B3D_SetGlobalShadowsOff					= ( tSetGlobalShadowsOff )					GetProcAddress ( g_pGlob->g_Basic3D, "?GFSetGlobalShadowsOff@@YAXXZ" );
 	B3D_SetShadowPosition					= ( tSetShadowPosition )					GetProcAddress ( g_pGlob->g_Basic3D, "?GFSetShadowPosition@@YAXHMMM@Z" );

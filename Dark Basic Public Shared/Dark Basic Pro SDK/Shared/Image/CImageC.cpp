@@ -157,7 +157,7 @@ DARKSDK void ConstructorD3D ( HINSTANCE hSetup )
 
 	// setup function pointers
 	#ifndef DARKSDK_COMPILE
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 	#else
 		g_GFX_GetDirect3DDevice = dbGetDirect3DDevice;
 	#endif
@@ -266,7 +266,7 @@ DARKSDK void PassCoreData( LPVOID pGlobPtr )
 	if ( g_pGlob->g_GFX && !m_pD3D )
 	{
 		#ifndef DARKSDK_COMPILE
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 		#else
 		g_GFX_GetDirect3DDevice = dbGetDirect3DDevice;
 		#endif
@@ -279,7 +279,7 @@ DARKSDK void PassCoreData( LPVOID pGlobPtr )
 	// and basic3d functions
 	if ( g_pGlob->g_Basic3D )
 	{
-		g_Basic3D_ClearObjectsOfTextureRef = ( BASIC3D_ClearObjectsOfTextureRef ) GetProcAddress ( g_pGlob->g_Basic3D, "?ClearObjectsOfTextureRef@@YAXPAUIDirect3DTexture9@@@Z" );
+		g_Basic3D_ClearObjectsOfTextureRef = ( BASIC3D_ClearObjectsOfTextureRef ) GetProcAddress ( g_pGlob->g_Basic3D, "?ClearObjectsOfTextureRef@@YAXPEAUIDirect3DTexture9@@@Z" );
 	}
 
 	// get memblock functions

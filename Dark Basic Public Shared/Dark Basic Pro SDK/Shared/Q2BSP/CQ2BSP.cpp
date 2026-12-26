@@ -117,7 +117,7 @@ void Constructor ( HINSTANCE hSetup, HINSTANCE hImage, HINSTANCE hCamera, HINSTA
 	g_Setup = hSetup;
 	g_Camera = hCamera;
 	g_Object = hObject;
-	g_Setup_GetDirect3DDevice		= ( RetD3DFunctionPointerPFN )  GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+	g_Setup_GetDirect3DDevice		= ( RetD3DFunctionPointerPFN )  GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 	g_Camera_Position               = ( CAMERA_Int1Float3PFN )		GetProcAddress ( hCamera, "?Position@@YAXHMMM@Z" );
 	g_Camera_GetXPosition			= ( CAMERA_GetFloatPFN )		GetProcAddress ( hCamera, "?GetXPosition@@YAMH@Z" );
 	g_Camera_GetYPosition			= ( CAMERA_GetFloatPFN )		GetProcAddress ( hCamera, "?GetYPosition@@YAMH@Z" );

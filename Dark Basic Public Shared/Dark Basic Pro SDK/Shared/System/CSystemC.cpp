@@ -117,7 +117,7 @@ DARKSDK void PassCoreData( LPVOID pGlobPtr )
 
 	// setup function pointers
 	g_GFX_GetDirect3DDevice = g_pGlob->g_GFX
-		? ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" )
+		? ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" )
 		: nullptr;
 	if(g_GFX_GetDirect3DDevice) m_pD3D = g_GFX_GetDirect3DDevice ( ); else m_pD3D=nullptr;
 }

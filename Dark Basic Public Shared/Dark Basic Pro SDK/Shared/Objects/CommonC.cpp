@@ -184,23 +184,23 @@ DARKSDK_DLL void ConstructorD3D ( HINSTANCE hSetup, HINSTANCE hImage, HINSTANCE 
 		g_Camera_GetYPosition		= ( CAMERA_GetFloatPFN )					GetProcAddress ( hCamera, "?GetYPosition@@YAMH@Z" );
 		g_Camera_GetZPosition		= ( CAMERA_GetFloatPFN )					GetProcAddress ( hCamera, "?GetZPosition@@YAMH@Z" );
 
-		g_Image_Constructor         = ( IMAGE_RetVoidParamHINSTANCEPFN )		GetProcAddress ( hImage, "?Constructor@@YAXPAUHINSTANCE__@@@Z" );
+		g_Image_Constructor         = ( IMAGE_RetVoidParamHINSTANCEPFN )		GetProcAddress ( hImage, "?Constructor@@YAXPEAUHINSTANCE__@@@Z" );
 		g_Image_Destructor          = ( IMAGE_RetVoidParamVoidPFN )				GetProcAddress ( hImage, "?Destructor@@YAXXZ" );
 
 		g_Image_InternalLoad        = ( IMAGE_LoadInternalTexturePFN )			GetProcAddress ( hImage, "?LoadInternal@@YAHPEBD@Z" );
 		g_Image_InternalLoadEx      = ( IMAGE_LoadInternalTextureDividePFN )	GetProcAddress ( hImage, "?LoadInternal@@YAHPEBDH@Z" );
 
-		g_Image_Load	            = ( IMAGE_RetBoolParamIntPCharPFN )			GetProcAddress ( hImage, "?Load@@YA_NHPAD@Z" );
-		g_Image_Save	            = ( IMAGE_RetBoolParamIntPCharPFN )			GetProcAddress ( hImage, "?Save@@YA_NHPAD@Z" );
+		g_Image_Load	            = ( IMAGE_RetBoolParamIntPCharPFN )			GetProcAddress ( hImage, "?Load@@YA_NPEADH@Z" );
+		g_Image_Save	            = ( IMAGE_RetBoolParamIntPCharPFN )			GetProcAddress ( hImage, "?Save@@YA_NPEADH@Z" );
 		g_Image_Delete	            = ( IMAGE_RetVoidParamIntPFN )				GetProcAddress ( hImage, "?Delete@@YAXH@Z" );
-		g_Image_Make                = ( IMAGE_RetLPD3DTEX9ParamInt3PFN )		GetProcAddress ( hImage, "?Make@@YAPAUIDirect3DTexture9@@HHH@Z" );
-		g_Image_MakeFormat          = ( IMAGE_RetLPD3DTEX9ParamInt4PFN )		GetProcAddress ( hImage, "?MakeJustFormat@@YAPAUIDirect3DTexture9@@HHHW4_D3DFORMAT@@@Z" );
+		g_Image_Make                = ( IMAGE_RetLPD3DTEX9ParamInt3PFN )		GetProcAddress ( hImage, "?Make@@YAPEAUIDirect3DTexture9@@HHH@Z" );
+		g_Image_MakeFormat          = ( IMAGE_RetLPD3DTEX9ParamInt4PFN )		GetProcAddress ( hImage, "?MakeJustFormat@@YAPEAUIDirect3DTexture9@@HHHW4_D3DFORMAT@@@Z" );
 
-		g_Image_GetPointer          = ( IMAGE_RetLPD3DTEX9ParamIntPFN )			GetProcAddress ( hImage, "?GetPointer@@YAPAUIDirect3DTexture9@@H@Z" );
+		g_Image_GetPointer          = ( IMAGE_RetLPD3DTEX9ParamIntPFN )			GetProcAddress ( hImage, "?GetPointer@@YAPEAUIDirect3DTexture9@@H@Z" );
 		g_Image_GetWidth            = ( IMAGE_RetIntParamIntPFN )				GetProcAddress ( hImage, "?GetWidth@@YAHH@Z" );
 		g_Image_GetHeight           = ( IMAGE_RetIntParamIntPFN )				GetProcAddress ( hImage, "?GetHeight@@YAHH@Z" );
 		g_Image_GetExist            = ( IMAGE_RetBoolParamIntPFN )				GetProcAddress ( hImage, "?GetExist@@YA_NH@Z" );
-		g_Image_GetName             = ( IMAGE_RetLPSTRParamIntPFN )				GetProcAddress ( hImage, "?GetName@@YAPADH@Z" );
+		g_Image_GetName             = ( IMAGE_RetLPSTRParamIntPFN )				GetProcAddress ( hImage, "?GetName@@YAPEADH@Z" );
 
 		g_Image_SetSharing          = ( IMAGE_RetVoidParamBoolPFN )				GetProcAddress ( hImage, "?SetSharing@@YAX_N@Z" );
 		g_Image_SetMemory           = ( IMAGE_RetVoidParamIntPFN )				GetProcAddress ( hImage, "?SetMemory@@YAXH@Z" );
@@ -217,9 +217,9 @@ DARKSDK_DLL void ConstructorD3D ( HINSTANCE hSetup, HINSTANCE hImage, HINSTANCE 
 		g_Image_SetColorKey         = ( IMAGE_RetVoidParamInt4PFN )				GetProcAddress ( hImage, "?SetColorKey@@YAXHHH@Z" );
 		g_Image_SetTranslucency     = ( IMAGE_RetVoidParamInt2PFN )				GetProcAddress ( hImage, "?SetTranslucency@@YAXHH@Z" );
 
-		g_Image_SetCubeFace			= ( IMAGE_RetVoidParamICUBEIPFN )			GetProcAddress ( hImage, "?SetCubeFace@@YAXHPAUIDirect3DCubeTexture9@@H@Z" );
+		g_Image_SetCubeFace			= ( IMAGE_RetVoidParamICUBEIPFN )			GetProcAddress ( hImage, "?SetCubeFace@@YAXHPEAUIDirect3DCubeTexture9@@H@Z" );
 
-		g_GFX_GetDirect3DDevice		= ( GFX_GetDirect3DDevicePFN )				GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice		= ( GFX_GetDirect3DDevicePFN )				GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 		
 		g_Types_GetMatrix			= ( GetMatrixPFN )							GetProcAddress ( m_hData, "?GetMatrix@@YA?AUD3DXMATRIX@@H@Z" );
 		g_Types_GetVector			= ( GetVectorPFN )							GetProcAddress ( m_hData, "?GetVector4@@YA?AUD3DXVECTOR4@@H@Z" );
@@ -480,16 +480,16 @@ DARKSDK_DLL void PassCoreData ( LPVOID pGlobPtr )
 
 	#ifndef DARKSDK_COMPILE
 		// setup function pointers
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( g_pGlob->g_GFX, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 		
 		// camera functions from glob
 		g_Camera3D_SetAutoCam = ( CAMERA3D_RetVoidParamFloat4PFN )	GetProcAddress ( g_pGlob->g_Camera3D, "?SetAutoCam@@YAXMMMM@Z" );
-		g_Camera3D_GetInternalData = ( CAMERA3D_GetInternalDataPFN )	GetProcAddress ( g_pGlob->g_Camera3D, "?GetInternalData@@YAPAXH@Z" );
+		g_Camera3D_GetInternalData = ( CAMERA3D_GetInternalDataPFN )	GetProcAddress ( g_pGlob->g_Camera3D, "?GetInternalData@@YAPEAXH@Z" );
 		g_Camera3D_GetInternalUpdate = ( CAMERA3D_GetInternalUpdatePFN )	GetProcAddress ( g_pGlob->g_Camera3D, "?InternalUpdate@@YAXH@Z" );
 		g_Camera3D_SetFOV				= ( CAMERA3D_SetFOVPFN )		GetProcAddress ( g_pGlob->g_Camera3D, "?SetFOV@@YAXM@Z" );
 
 		// light functions from glob
-		g_Light3D_GetInternalData = ( LIGHT3D_GetInternalDataPFN )	GetProcAddress ( g_pGlob->g_Light3D, "?GetLightData@@YAPAXH@Z" );
+		g_Light3D_GetInternalData = ( LIGHT3D_GetInternalDataPFN )	GetProcAddress ( g_pGlob->g_Light3D, "?GetLightData@@YAPEAXH@Z" );
 
 		// memblock DLL ptrs
 		if ( g_pGlob->g_Memblocks )

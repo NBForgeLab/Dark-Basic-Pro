@@ -109,7 +109,7 @@ DARKSDK void Constructor ( HINSTANCE hSetup )
 	#endif
 
 	#ifndef DARKSDK_COMPILE
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 	#else
 		g_GFX_GetDirect3DDevice = dbGetDirect3DDevice;
 	#endif
@@ -136,7 +136,7 @@ DARKSDK void PassCoreData( LPVOID pGlobPtr )
 
 	// Get camera data function ptr (for view and projection matrix commands)
 	#ifndef DARKSDK_COMPILE
-		g_Camera3D_GetInternalData = ( CAMERA3D_GetInternalDataPFN )	GetProcAddress ( g_pGlob->g_Camera3D, "?GetInternalData@@YAPAXH@Z" );
+		g_Camera3D_GetInternalData = ( CAMERA3D_GetInternalDataPFN )	GetProcAddress ( g_pGlob->g_Camera3D, "?GetInternalData@@YAPEAXH@Z" );
 	#else
 		g_Camera3D_GetInternalData = ( CAMERA3D_GetInternalDataPFN ) dbGetCameraInternalData;
 	#endif
