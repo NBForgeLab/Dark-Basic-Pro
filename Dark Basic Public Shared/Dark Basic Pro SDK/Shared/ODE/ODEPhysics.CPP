@@ -97,6 +97,16 @@ float fCollideDepth = 0;;
 // FUNCTIONS ///////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////
 
+// Track heap-allocated trimesh buffers & ODE trimesh data so ODE_End frees them cleanly
+// (dGeomTriMeshDataBuildSingle retains caller pointers without copying).
+struct sODETrimeshAlloc
+{
+	dTriMeshDataID	data;
+	float*			vertices;
+	int*			triangles;
+};
+std::vector < sODETrimeshAlloc > g_ODETrimeshAllocs;
+
 int	ODE_CollisionMessageExists ( void )
 {
 	memset ( &g_ODECollisionMessage, 0, sizeof ( g_ODECollisionMessage ) );
@@ -109,6 +119,11 @@ int	ODE_CollisionMessageExists ( void )
 void ODE_CollisionGetMessage ( void )
 {
 	g_iCountDynamicEntityJoints=0;
+	if ( g_ODECollision.empty ( ) )
+	{
+		memset ( &g_ODECollisionMessage, 0, sizeof ( g_ODECollisionMessage ) );
+		return;
+	}
 	g_ODECollisionMessage = g_ODECollision.top ( );
 	g_ODECollision.pop ( );
 }
@@ -296,11 +311,8 @@ void ODE_CreateStaticUniverse ( void )
 			triangles [ iTriPos++ ] = pMesh->pIndices [ i ] + iTriOffset;
 
 		// increment the triangle offset
-		iTriOffset += pMesh->dwIndexCount;
+		iTriOffset += pMesh->dwVertexCount;
 	}
-
-	// now create a rigid body
-	body = dBodyCreate ( g_ODEWorld );
 
 	// create the triangle mesh data
 	triangleData = dGeomTriMeshDataCreate ( );
@@ -316,8 +328,14 @@ void ODE_CreateStaticUniverse ( void )
 									3 * sizeof ( int )
 								);
 	
-	// finally create the big triangle mesh
+	// finally create the big triangle mesh (static geom — no dynamic body needed)
 	geom = dCreateTriMesh ( g_ODESpace, triangleData, 0, 0, 0 );
+	sODEObject staticObj = { 0 };
+	staticObj.geom = geom;
+	staticObj.bEnabled = true;
+	staticObj.iID = 0;
+	g_ODEStaticObjectList.push_back ( staticObj );
+	g_ODETrimeshAllocs.push_back ( { triangleData, vertices, triangles } );
 }
 
 void ReceiveCoreDataPtr ( LPVOID pCore )
@@ -334,19 +352,29 @@ void ReceiveCoreDataPtr ( LPVOID pCore )
 void ODE_Start ( void )
 {
 	#ifndef DARKSDK_COMPILE
-#ifdef X10
-		g_pfnGetObject				= ( pfnGetObject				) GetProcAddress ( g_pGlobal->g_Basic3D, "?GetObjectW@@YAPAUsObject@@H@Z" );
-#else
-		g_pfnGetObject				= ( pfnGetObject				) GetProcAddress ( g_pGlobal->g_Basic3D, "?GetObjectA@@YAPAUsObject@@H@Z" );
-#endif
-		g_pfnGetFVFOffsetMap		= ( pfnGetFVFOffsetMap			) GetProcAddress ( g_pGlobal->g_Basic3D, "?GetFVFOffsetMap@@YA_NPAUsMesh@@PAUsOffsetMap@@@Z" );
-		g_pfnCalculateMeshBounds	= ( pfnCalculateMeshBounds		) GetProcAddress ( g_pGlobal->g_Basic3D, "?CalculateMeshBounds@@YA_NPAUsMesh@@@Z" );
-		g_pfnCalcObjectWorld		= ( pfnCalcObjectWorld			) GetProcAddress ( g_pGlobal->g_Basic3D, "?CalcObjectWorld@@YA_NPAUsObject@@@Z" );
-		g_pfnMakeMeshFromOtherMesh	= ( pfnMakeMeshFromOtherMesh	) GetProcAddress ( g_pGlobal->g_Basic3D, "?MakeMeshFromOtherMesh@@YA_N_NPAUsMesh@@1PAUD3DXMATRIX@@@Z" );
-		g_pfnPositionObject			= ( pfnPositionObject			) GetProcAddress ( g_pGlobal->g_Basic3D, "?Position@@YAXHMMM@Z" );
-		g_pfnGetUniverseMeshList	= ( pfnGetUniverseMeshList		) GetProcAddress ( g_pGlobal->g_Basic3D, "?GetUniverseMeshList@@YAXPAV?$vector@PAUsMesh@@V?$allocator@PAUsMesh@@@std@@@std@@@Z" );
-		g_pfnMakeObjectBox			= ( pfnMakeObjectBox			) GetProcAddress ( g_pGlobal->g_Basic3D, "?MakeBox@@YAXHMMM@Z" );
-		g_pfnDeleteObject			= ( pfnDeleteObject				) GetProcAddress ( g_pGlobal->g_Basic3D, "?DeleteEx@@YAXH@Z" );
+		if ( g_pGlobal && g_pGlobal->g_Basic3D )
+		{
+			g_pfnGetObject				= ( pfnGetObject				) GetProcAddress ( g_pGlobal->g_Basic3D, "?GetObjectA@@YAPEAUsObject@@H@Z" );
+			g_pfnGetFVFOffsetMap		= ( pfnGetFVFOffsetMap			) GetProcAddress ( g_pGlobal->g_Basic3D, "?GetFVFOffsetMap@@YA_NPEAUsMesh@@PEAUsOffsetMap@@@Z" );
+			g_pfnCalculateMeshBounds	= ( pfnCalculateMeshBounds		) GetProcAddress ( g_pGlobal->g_Basic3D, "?CalculateMeshBounds@@YA_NPEAUsMesh@@@Z" );
+			g_pfnCalcObjectWorld		= ( pfnCalcObjectWorld			) GetProcAddress ( g_pGlobal->g_Basic3D, "?CalcObjectWorld@@YA_NPEAUsObject@@@Z" );
+			g_pfnMakeMeshFromOtherMesh	= ( pfnMakeMeshFromOtherMesh	) GetProcAddress ( g_pGlobal->g_Basic3D, "?MakeMeshFromOtherMesh@@YA_N_NPEAUsMesh@@1PEAUD3DXMATRIX@@@Z" );
+			g_pfnPositionObject			= ( pfnPositionObject			) GetProcAddress ( g_pGlobal->g_Basic3D, "?Position@@YAXHMMM@Z" );
+			g_pfnGetUniverseMeshList	= ( pfnGetUniverseMeshList		) GetProcAddress ( g_pGlobal->g_Basic3D, "?GetUniverseMeshList@@YAXPEAV?$vector@PEAUsMesh@@V?$allocator@PEAUsMesh@@@std@@@std@@@Z" );
+			g_pfnMakeObjectBox			= ( pfnMakeObjectBox			) GetProcAddress ( g_pGlobal->g_Basic3D, "?MakeBox@@YAXHMMM@Z" );
+			g_pfnDeleteObject			= ( pfnDeleteObject				) GetProcAddress ( g_pGlobal->g_Basic3D, "?DeleteEx@@YAXH@Z" );
+
+			if ( !g_pfnGetObject || !g_pfnGetFVFOffsetMap || !g_pfnCalculateMeshBounds ||
+			     !g_pfnCalcObjectWorld || !g_pfnMakeMeshFromOtherMesh || !g_pfnPositionObject ||
+			     !g_pfnGetUniverseMeshList || !g_pfnMakeObjectBox || !g_pfnDeleteObject )
+			{
+				OutputDebugStringA ( "[DBP_ODE] WARNING: One or more DBProBasic3DDebug.dll exports failed to resolve in ODE_Start\n" );
+			}
+		}
+		else
+		{
+			OutputDebugStringA ( "[DBP_ODE] WARNING: g_pGlobal->g_Basic3D is null in ODE_Start\n" );
+		}
 	#else
 		g_pfnGetObject				= GetObject;
 		g_pfnGetFVFOffsetMap		= GetFVFOffsetMap;
@@ -358,6 +386,11 @@ void ODE_Start ( void )
 		g_pfnGetUniverseMeshList	= GetUniverseMeshList;
 	#endif
 
+	// Clean up any previous world before re-initializing
+	if ( g_ODEWorld || g_ODESpace || g_ODEContactGroup )
+		ODE_End ( );
+
+	dInitODE2 ( 0 );
 	g_ODEWorld = dWorldCreate ( );
 
 	// type of space to detect collision within
@@ -394,6 +427,9 @@ void ODE_Start ( void )
 
 void ODE_End ( void )
 {
+	if ( !g_ODEWorld && !g_ODESpace && !g_ODEContactGroup && g_ODEObjectList.empty() && g_ODEStaticObjectList.empty() && g_ODETrimeshAllocs.empty() )
+		return;
+
 	// X10 - 051008 - delete any ragdolls still in the scene
 	sODERagdoll* pRagdoll = sODERagdoll::pODERagdollList;
 	while ( pRagdoll )
@@ -404,10 +440,43 @@ void ODE_End ( void )
 	}
 	sODERagdoll::pODERagdollList = NULL;
 
-	// X10 - 051008 - delete any objects still in the scene
-	for ( int iObjectID=1; iObjectID<65535; iObjectID++ )
-		ODE_DestroyObject ( iObjectID );
-	g_ODEObjectList.clear();
+	// Destroy dynamic and static ODE objects directly
+	while ( !g_ODEObjectList.empty() )
+	{
+		sODEObject& obj = g_ODEObjectList.back();
+		if ( g_pfnGetObject )
+		{
+			sObject* pObject = g_pfnGetObject ( obj.iID );
+			if ( pObject ) pObject->position.bCustomWorldMatrix = false;
+		}
+		if ( obj.geom )  dGeomDestroy ( obj.geom );
+		if ( obj.geom2 ) dGeomDestroy ( obj.geom2 );
+		if ( obj.body )  dBodyDestroy ( obj.body );
+		g_ODEObjectList.pop_back();
+	}
+	while ( !g_ODEStaticObjectList.empty() )
+	{
+		sODEObject& obj = g_ODEStaticObjectList.back();
+		if ( obj.geom )  dGeomDestroy ( obj.geom );
+		if ( obj.geom2 ) dGeomDestroy ( obj.geom2 );
+		g_ODEStaticObjectList.pop_back();
+	}
+
+	while ( !g_ODECollision.empty() )
+		g_ODECollision.pop();
+	memset ( &g_ODECollisionMessage, 0, sizeof ( g_ODECollisionMessage ) );
+
+	for ( size_t i = 0; i < g_ODETrimeshAllocs.size(); i++ )
+	{
+		if ( g_ODETrimeshAllocs[i].data ) dGeomTriMeshDataDestroy ( g_ODETrimeshAllocs[i].data );
+		delete [] g_ODETrimeshAllocs[i].vertices;
+		delete [] g_ODETrimeshAllocs[i].triangles;
+	}
+	g_ODETrimeshAllocs.clear();
+
+	if ( g_ODEContactGroup ) { dJointGroupDestroy ( g_ODEContactGroup ); g_ODEContactGroup = 0; }
+	if ( g_ODESpace )        { dSpaceDestroy ( g_ODESpace );             g_ODESpace = 0; }
+	if ( g_ODEWorld )        { dWorldDestroy ( g_ODEWorld );             g_ODEWorld = 0; }
 
 	// close ode
 	dCloseODE();
@@ -420,11 +489,11 @@ void ODE_DestroyObject ( int iObject )
 	{
 		if ( g_ODEObjectList [ i ].iID == iObject )
 		{
-			sObject* pObject = g_pfnGetObject ( g_ODEObjectList [ i ].iID );
-			if ( pObject ) pObject->position.bCustomWorldMatrix = false;
-
-			if ( g_ODEObjectList [ i ].body )
-				dBodyDestroy ( g_ODEObjectList [ i ].body );
+			if ( g_pfnGetObject )
+			{
+				sObject* pObject = g_pfnGetObject ( g_ODEObjectList [ i ].iID );
+				if ( pObject ) pObject->position.bCustomWorldMatrix = false;
+			}
 
 			if ( g_ODEObjectList [ i ].geom )
 				dGeomDestroy ( g_ODEObjectList [ i ].geom );
@@ -432,8 +501,12 @@ void ODE_DestroyObject ( int iObject )
 			if ( g_ODEObjectList [ i ].geom2 )
 				dGeomDestroy ( g_ODEObjectList [ i ].geom2 );
 
+			if ( g_ODEObjectList [ i ].body )
+				dBodyDestroy ( g_ODEObjectList [ i ].body );
+
 			//paull - erase() needs an index
 			g_ODEObjectList.erase ( g_ODEObjectList.begin() + i );
+			i--;
 		}
 	}
 
@@ -450,6 +523,7 @@ void ODE_DestroyObject ( int iObject )
 
 			//paul - erase() needs an index
 			g_ODEStaticObjectList.erase ( g_ODEStaticObjectList.begin() + i );
+			i--;
 		}
 	}
 }
@@ -733,6 +807,8 @@ void Update ( float fStep )
 		}
 	}
 
+	if ( !g_ODEWorld || !g_ODESpace || !g_ODEContactGroup ) return;
+
 	dSpaceCollide ( g_ODESpace, 0, &ODE_Callback );
 	sODERagdoll::DisableSilentRagdollsEachUpdate();
 
@@ -787,7 +863,8 @@ void Update ( float fStep )
 						matWorld;
 		const dReal*	fPosition	= dBodyGetPosition ( g_ODEObjectList [ i ].body );
 		const dReal*	fRotate		= dBodyGetRotation ( g_ODEObjectList [ i ].body );
-		sObject*		pObject		= g_pfnGetObject ( g_ODEObjectList [ i ].iID );
+		sObject*		pObject		= g_pfnGetObject ? g_pfnGetObject ( g_ODEObjectList [ i ].iID ) : NULL;
+		if ( !pObject ) continue;
 
 		// make the rotation matrix
 		MakeRotationMatrix ( fRotate, &matRotate );	
@@ -1421,17 +1498,20 @@ sODEObject* ODE_FindID ( int iID )
 
 void ODE_SetWorldGravity ( float fX, float fY, float fZ )
 {
+	if ( !g_ODEWorld ) return;
 	dWorldSetGravity ( g_ODEWorld, fX, fY, fZ );
 }
 
 void ODE_SetWorldERP ( float fValue )
 {
+	if ( !g_ODEWorld ) return;
 //	dWorldSetERP ( g_ODEWorld, 0.2f );
 	dWorldSetERP ( g_ODEWorld, fValue );
 }
 
 void ODE_SetWorldCFM ( float fValue )
 {
+	if ( !g_ODEWorld ) return;
 //	dWorldSetCFM ( g_ODEWorld, 0.00001f ); // 130607 - removes ragdoll jiggle
 	dWorldSetCFM ( g_ODEWorld, fValue );
 }
@@ -1465,6 +1545,7 @@ void ODE_SetRagdollMode	( int iOneIsOn )
 
 float ODE_GetWorldGravityX ( void )
 {
+	if ( !g_ODEWorld ) return 0.0f;
 	dVector3 gravity;
 
 	dWorldGetGravity ( g_ODEWorld, gravity );
@@ -1474,6 +1555,7 @@ float ODE_GetWorldGravityX ( void )
 
 float ODE_GetWorldGravityY ( void )
 {
+	if ( !g_ODEWorld ) return 0.0f;
 	dVector3 gravity;
 
 	dWorldGetGravity ( g_ODEWorld, gravity );
@@ -1483,6 +1565,7 @@ float ODE_GetWorldGravityY ( void )
 
 float ODE_GetWorldGravityZ ( void )
 {
+	if ( !g_ODEWorld ) return 0.0f;
 	dVector3 gravity;
 
 	dWorldGetGravity ( g_ODEWorld, gravity );
@@ -1492,11 +1575,13 @@ float ODE_GetWorldGravityZ ( void )
 
 float ODE_GetWorldERP ( void )
 {
+	if ( !g_ODEWorld ) return 0.0f;
 	return dWorldGetERP ( g_ODEWorld );
 }
 
 float ODE_GetWorldCFM ( void )
 {
+	if ( !g_ODEWorld ) return 0.0f;
 	return dWorldGetCFM ( g_ODEWorld );
 }
 
@@ -1985,7 +2070,8 @@ void CalculateShapeOfObjAfterRotation ( sODEObject* pObject )
 		D3DXVec3TransformNormal ( &vecDir, &vecDir, &matObjRot );
 
 		// Default size of object
-		sObject* pActualObject = g_pfnGetObject ( pObject->iID );
+		sObject* pActualObject = g_pfnGetObject ? g_pfnGetObject ( pObject->iID ) : NULL;
+		if ( !pActualObject ) return;
 		float fOrigXSize = ( pActualObject->collision.vecMax.x - pActualObject->collision.vecMin.x ) * pActualObject->position.vecScale.x;
 		float fOrigYSize = ( pActualObject->collision.vecMax.y - pActualObject->collision.vecMin.y ) * pActualObject->position.vecScale.y;
 		float fOrigZSize = ( pActualObject->collision.vecMax.z - pActualObject->collision.vecMin.z ) * pActualObject->position.vecScale.z;
@@ -2129,97 +2215,111 @@ void ODE_CreateStaticBox ( int iObject )
 	g_ODEStaticObjectList.push_back ( box );
 }
 
+void ODE_CreateStaticSphere ( int iObject )
+{
+	if ( !g_ODESpace || !g_pfnGetObject ) return;
+
+	sObject* pObject = g_pfnGetObject ( iObject );
+	if ( !pObject ) return;
+
+	float fRadius = pObject->collision.fRadius;
+	if ( fRadius < SMALLESTSIZE ) fRadius = SMALLESTSIZE;
+
+	sODEObject sphere = { 0 };
+	sphere.geom = dCreateSphere ( g_ODESpace, fRadius );
+	dGeomSetPosition ( sphere.geom, pObject->position.vecPosition.x, pObject->position.vecPosition.y, pObject->position.vecPosition.z );
+	sphere.bEnabled = true;
+	sphere.iID = iObject;
+	g_ODEStaticObjectList.push_back ( sphere );
+}
+
 void ODE_CreateStaticTriangleMesh ( int iObject )
 {
+	if ( !g_ODEWorld || !g_ODESpace || !g_pfnGetObject || !g_pfnGetFVFOffsetMap ) return;
+
 	// get object 
 	sObject* pObject = g_pfnGetObject ( iObject );
+	if ( !pObject || pObject->iMeshCount <= 0 || !pObject->ppMeshList ) return;
 
-	// only accept Vertex only meshes (not indexed as they are not big enough in 16bit)
+	// Collect vertex and triangle counts (supports both vertex-only and indexed meshes)
 	DWORD dwVertexCount = 0;
+	DWORD dwIndexCount = 0;
 	for ( int i = 0; i < pObject->iMeshCount; i++ )
-		dwVertexCount += pObject->ppMeshList [ i ]->dwVertexCount;
+	{
+		sMesh* pMesh = pObject->ppMeshList [ i ];
+		if ( !pMesh ) continue;
+		dwVertexCount += pMesh->dwVertexCount;
+		dwIndexCount  += ( pMesh->pIndices && pMesh->dwIndexCount > 0 ) ? pMesh->dwIndexCount : pMesh->dwVertexCount;
+	}
+	if ( dwVertexCount == 0 || dwIndexCount < 3 ) return;
 
 	float*			vertices		= new float [ dwVertexCount * 3 ];
-	int				vertexCount		= dwVertexCount;
-	int*			triangles		= new int [ dwVertexCount * 3 ];
-	int				triangleCount	= dwVertexCount * 3;
+	int*			triangles		= new int [ dwIndexCount ];
 	int				iPos			= 0;
 	dTriMeshDataID	triangleData	= 0;
-	dMass			m;
 	sOffsetMap		offsetMap;
-	dBodyID			body;
 	dGeomID			geom;
 
-	//paul missing "int i" declaration
 	// collect triangles
 	int iTriPos = 0;
+	int iVertOffset = 0;
 	for ( int i = 0; i < pObject->iMeshCount; i++ )
 	{
 		// get mesh ptr
 		sMesh* pMesh = pObject->ppMeshList [ i ];
+		if ( !pMesh || !pMesh->pVertexData ) continue;
 
 		// transform FVF with frame matrix
 		g_pfnGetFVFOffsetMap ( pMesh, &offsetMap );
-		TransformVertices ( pObject, pMesh, pObject->ppFrameList [ i ]->matTransformed );
+		if ( pObject->ppFrameList && pObject->ppFrameList [ i ] )
+			TransformVertices ( pObject, pMesh, pObject->ppFrameList [ i ]->matTransformed );
 
 		// go through verts of mesh
 		BYTE* pVertex = pMesh->pVertexData;
-		for ( int k = 0; k < (int)pMesh->dwVertexCount; k+=3 )
-		{
-			// get vertex data
-			D3DXVECTOR3 vec0 = D3DXVECTOR3 (		*( ( float* ) pVertex + offsetMap.dwX + ( offsetMap.dwSize * (k+0) ) ),
-													*( ( float* ) pVertex + offsetMap.dwY + ( offsetMap.dwSize * (k+0) ) ),
-													*( ( float* ) pVertex + offsetMap.dwZ + ( offsetMap.dwSize * (k+0) ) ) );
-			D3DXVECTOR3 vec1 = D3DXVECTOR3 (		*( ( float* ) pVertex + offsetMap.dwX + ( offsetMap.dwSize * (k+1) ) ),
-													*( ( float* ) pVertex + offsetMap.dwY + ( offsetMap.dwSize * (k+1) ) ),
-													*( ( float* ) pVertex + offsetMap.dwZ + ( offsetMap.dwSize * (k+1) ) ) );
-			D3DXVECTOR3 vec2 = D3DXVECTOR3 (		*( ( float* ) pVertex + offsetMap.dwX + ( offsetMap.dwSize * (k+2) ) ),
-													*( ( float* ) pVertex + offsetMap.dwY + ( offsetMap.dwSize * (k+2) ) ),
-													*( ( float* ) pVertex + offsetMap.dwZ + ( offsetMap.dwSize * (k+2) ) ) );
-
-			vertices [ iPos++ ] = vec0.x;
-			vertices [ iPos++ ] = vec0.y;
-			vertices [ iPos++ ] = vec0.z;
-			vertices [ iPos++ ] = vec1.x;
-			vertices [ iPos++ ] = vec1.y;
-			vertices [ iPos++ ] = vec1.z;
-			vertices [ iPos++ ] = vec2.x;
-			vertices [ iPos++ ] = vec2.y;
-			vertices [ iPos++ ] = vec2.z;
-
-			// test and see poly size
-			*(D3DXVECTOR3*)( ( float* ) pVertex + offsetMap.dwX + ( offsetMap.dwSize * (k+0) ) ) = vec0;
-			*(D3DXVECTOR3*)( ( float* ) pVertex + offsetMap.dwX + ( offsetMap.dwSize * (k+1) ) ) = vec1;
-			*(D3DXVECTOR3*)( ( float* ) pVertex + offsetMap.dwX + ( offsetMap.dwSize * (k+2) ) ) = vec2;
-		}
-
-		//paul missing "int k" declaration
-		// simple incremental indexes
 		for ( int k = 0; k < (int)pMesh->dwVertexCount; k++ )
 		{
-			triangles [ iTriPos ] = iTriPos;
-			iTriPos++;
+			D3DXVECTOR3 vec = D3DXVECTOR3 (		*( ( float* ) pVertex + offsetMap.dwX + ( offsetMap.dwSize * k ) ),
+												*( ( float* ) pVertex + offsetMap.dwY + ( offsetMap.dwSize * k ) ),
+												*( ( float* ) pVertex + offsetMap.dwZ + ( offsetMap.dwSize * k ) ) );
+
+			vertices [ iPos++ ] = vec.x;
+			vertices [ iPos++ ] = vec.y;
+			vertices [ iPos++ ] = vec.z;
 		}
+
+		if ( pMesh->pIndices && pMesh->dwIndexCount > 0 )
+		{
+			for ( int k = 0; k < (int)pMesh->dwIndexCount; k++ )
+				triangles [ iTriPos++ ] = pMesh->pIndices [ k ] + iVertOffset;
+		}
+		else
+		{
+			for ( int k = 0; k < (int)pMesh->dwVertexCount; k++ )
+				triangles [ iTriPos++ ] = k + iVertOffset;
+		}
+		iVertOffset += (int)pMesh->dwVertexCount;
 	
 		// ODE controls transform now
 		pObject->bDisableTransform = true;
 	}
 
-	// construct ODE static body
-	body = dBodyCreate ( g_ODEWorld );
 	triangleData = dGeomTriMeshDataCreate ( );
 	dGeomTriMeshDataBuildSingle (	triangleData,
-									// vertices
 									&vertices [ 0 ],
 									3 * sizeof ( float ),
 									dwVertexCount,
-									// faces
 									( int* ) &triangles [ 0 ],
-									dwVertexCount,
+									iTriPos,
 									3 * sizeof ( int )
 									);
 
 	geom = dCreateTriMesh ( g_ODESpace, triangleData, 0, 0, 0 );
+	sODEObject staticObj = { 0 };
+	staticObj.geom = geom;
+	staticObj.bEnabled = true;
+	staticObj.iID = iObject;
+	g_ODEStaticObjectList.push_back ( staticObj );
+	g_ODETrimeshAllocs.push_back ( { triangleData, vertices, triangles } );
 }
 
 void ODE_CreateDynamicSphere ( int iObject )
@@ -3022,7 +3122,10 @@ void ODE_CreateStaticBox ( int iObject, float fXSize, float fYSize, float fZSize
 
 	box.geom = dCreateBox ( g_ODESpace, fXSize, fYSize, fZSize );
 
-	dGeomSetPosition ( box.geom, fXPos, fYPos, fZPos );	
+	dGeomSetPosition ( box.geom, fXPos, fYPos, fZPos );
+	box.bEnabled = true;
+	box.iID = iObject;
+	g_ODEStaticObjectList.push_back ( box );
 }
 
 

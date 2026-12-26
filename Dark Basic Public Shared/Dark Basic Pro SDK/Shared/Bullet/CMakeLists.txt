@@ -82,8 +82,13 @@ target_compile_definitions(bullet_physics PRIVATE
 add_library(dbp_plugin_ode SHARED ${BULLET_SOURCES})
 dbp_apply_legacy_cpp_options(dbp_plugin_ode)
 
+set(BULLET_OUTPUT_NAME "DBProBulletDebug")
+if(DBP_PHYSICS_BACKEND STREQUAL "BULLET")
+    set(BULLET_OUTPUT_NAME "DBProODEDebug")
+endif()
+
 set_target_properties(dbp_plugin_ode PROPERTIES
-    OUTPUT_NAME "DBProODEDebug"
+    OUTPUT_NAME "${BULLET_OUTPUT_NAME}"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/plugins"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/plugins"
 )

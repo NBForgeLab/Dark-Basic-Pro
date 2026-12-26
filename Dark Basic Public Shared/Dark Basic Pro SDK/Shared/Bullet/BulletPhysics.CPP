@@ -527,7 +527,7 @@ void Update ( float fTimeStep )
 
 		// update object rotation which returns status (X=whether can jump)
 		float fAngleX = 0.0f;
-		if ( m_character->wasOnGround() ) fAngleX = 1.0f;
+		if ( m_character && m_character->wasOnGround() ) fAngleX = 1.0f;
 		g_pfnRotateObject ( g_CharacterControlObject, fAngleX, 0.0f, 0.0f );
 	}
 
@@ -1900,7 +1900,8 @@ void ODE_SetDynamicCharacterController ( int iObjectNumber, float fWaterLineY, f
 	if ( pObject==NULL ) return;
 
 	// set properties for the character on the fly
-	m_character->setWaterLineY ( fWaterLineY );
+	if ( m_character )
+		m_character->setWaterLineY ( fWaterLineY );
 }
 
 void ODE_SetWaterLine ( float fWaterLineY )
@@ -2035,6 +2036,7 @@ void ODE_ControlDynamicCharacterController ( int iObjectNumber, float fAngleY, f
 
 DWORD ODE_GetCharacterControllerDucking ( int iObjectNumber )
 {
+	if ( !m_character ) return 0;
 	if ( m_character->m_bCurrentlyDucked==true )
 		return 1;
 	else
@@ -2043,6 +2045,7 @@ DWORD ODE_GetCharacterControllerDucking ( int iObjectNumber )
 
 int ODE_GetCharacterHitFloor ( void )
 {
+	if ( !m_character ) return 0;
 	// returns value passed in for this collider (material type)
 	int iHitFloorMaterialValue = m_character->iHitFloor;
 	m_character->iHitFloor = 0;
@@ -2051,6 +2054,7 @@ int ODE_GetCharacterHitFloor ( void )
 
 DWORD ODE_GetCharacterFallDistance ( void )
 {
+	if ( !m_character ) return 0;
 	float fReturnValue = m_character->fFallDistance * gSc;
 	fReturnValue = fReturnValue / 2.0f; //seems too sensitive, check with debug later!
 	m_character->fFallDistance = 0.0f;
@@ -2676,10 +2680,16 @@ DWORD ODE_GetBodyLinearVelocityZ ( int iObjectNumber )
 
 void ODE_SetWorldGravity ( float fX, float fY, float fZ )
 {
+	if ( g_dynamicsWorld )
+		g_dynamicsWorld->setGravity ( btVector3 ( fX, fY, fZ ) );
+
 	// set player gravity (assuming 20 is default)
-	float fRelative = fabs(fY/20.0f);
-	m_character->setGravity((fCharacterGravity*fRelative)/gSc);
-	m_character->setFallSpeed((fCharacterFallSpeed*fRelative)/gSc);
+	if ( m_character )
+	{
+		float fRelative = fabs(fY/20.0f);
+		m_character->setGravity((fCharacterGravity*fRelative)/gSc);
+		m_character->setFallSpeed((fCharacterFallSpeed*fRelative)/gSc);
+	}
 }
 
 // --- Bullet / ODE Compatibility API ---

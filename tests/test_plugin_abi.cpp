@@ -892,7 +892,7 @@ TEST(PluginDescriptorLiveTest, OdePluginExposesV1Descriptor) {
     ASSERT_NE(desc, nullptr);
     EXPECT_EQ(Dbp_ValidateDescriptor(desc), nullptr);
     EXPECT_STREQ(desc->pluginName, "ODE");
-    EXPECT_EQ(desc->commandCount, 148u); // 149 rows minus dangling 4-arg CREATE DYNAMIC BOX
+    EXPECT_EQ(desc->commandCount, 124u); // Real Shared/ODE/ODE.rc (all 124 ODE commands)
 
     dbp::plugin::PluginManager mgr;
     ASSERT_TRUE(mgr.RegisterDescriptor("DBProODEDebug.dll", desc).has_value());
