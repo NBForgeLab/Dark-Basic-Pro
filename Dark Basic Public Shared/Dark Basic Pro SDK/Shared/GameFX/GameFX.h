@@ -94,9 +94,9 @@ DARKSDK void MakeNodeTreeCollisionBox			( float fX1, float fY1, float fZ1, float
 DARKSDK void SetNodeTreeTextureMode				( int iMode );
 DARKSDK void DisableNodeTreeOcclusion			( void );
 DARKSDK void EnableNodeTreeOcclusion			( void );
-DARKSDK void SaveNodeTreeObjects				( DWORD dwFilename );
-DARKSDK void SetNodeTreeEffectTechnique			( DWORD dwFilename );
-DARKSDK void LoadNodeTreeObjects				( DWORD dwFilename, int iDivideTextureSize );
+DARKSDK void SaveNodeTreeObjects				( DWORD_PTR dwFilename );
+DARKSDK void SetNodeTreeEffectTechnique			( DWORD_PTR dwFilename );
+DARKSDK void LoadNodeTreeObjects				( DWORD_PTR dwFilename, int iDivideTextureSize );
 DARKSDK void AttachObjectToNodeTree				( int iID );
 DARKSDK void DetachObjectFromNodeTree			( int iID );
 DARKSDK void SetNodeTreePortalsOn				( void );
@@ -140,7 +140,7 @@ DARKSDK void AddLimbToLightMapPool				( int iID, int iLimb );
 DARKSDK void AddStaticObjectsToLightMapPool		( void );
 DARKSDK void AddLightMapLight					( float fX, float fY, float fZ, float fRadius, float fRed, float fGreen, float fBlue, float fBrightness, int bCastShadow );
 DARKSDK void FlushLightMapLights				( void );
-DARKSDK void CreateLightMaps					( int iLMSize, int iLMQuality, DWORD dwPathForLightMaps );
+DARKSDK void CreateLightMaps					( int iLMSize, int iLMQuality, DWORD_PTR dwPathForLightMaps );
 
 // Shadows
 DARKSDK void SetGlobalShadowsOn					( void );

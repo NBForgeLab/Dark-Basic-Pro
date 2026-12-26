@@ -94,7 +94,7 @@ BEGIN
     IDS_STRING121           "ADD STATIC OBJECTS TO LIGHT MAP POOL%0%?AddStaticObjectsToLightMapPool@@YAXXZ%"
     IDS_STRING122           "ADD OBJECT TO LIGHT MAP POOL%L%?AddObjectToLightMapPool@@YAXH@Z%Object Number"
     IDS_STRING123           "ADD LIGHT MAP LIGHT%FFFFFFFFL%?AddLightMapLight@@YAXMMMMMMMMH@Z%X, Y, Z, Radius, Red, Green, Blue, Brightness, Shadow"
-    IDS_STRING124           "CREATE LIGHT MAPS%LLS%?CreateLightMaps@@YAXHHK@Z%Texture Size, Texture Quality, LightMapSavePath"
+    IDS_STRING124           "CREATE LIGHT MAPS%LLS%?CreateLightMaps@@YAXHH_K@Z%Texture Size, Texture Quality, LightMapSavePath"
     IDS_STRING125           "SET STATIC CULLING%L%?SetNodeTreeCulling@@YAXH@Z%Full Portal Traverse Flag"
     IDS_STRING126           "ADD LIMB TO LIGHT MAP POOL%LL%?AddLimbToLightMapPool@@YAXHH@Z%"
     IDS_STRING127           "DELETE LIGHT MAP LIGHTS%0%?FlushLightMapLights@@YAXXZ%"
@@ -103,7 +103,7 @@ END
 STRINGTABLE 
 BEGIN
     IDS_STRING128           "ADD STATIC SCORCH%FL%?AddNodeTreeScorch@@YAXMH@Z%Scorch Size, Scorch Type"
-    IDS_STRING129           "LOAD STATIC OBJECTS%SL%?LoadNodeTreeObjects@@YAXKH@Z%Filename, Divide Texture Size"
+    IDS_STRING129           "LOAD STATIC OBJECTS%SL%?LoadNodeTreeObjects@@YAX_KH@Z%Filename, Divide Texture Size"
     IDS_STRING130           "SET STATIC SCORCH%LLL%?SetNodeTreeScorchTexture@@YAXHHH@Z%Image Number, Width, Height"
     IDS_STRING131           "SET SHADOW LIGHT%LFFFF%?AddNodeTreeLight@@YAXHMMMM@Z%Light Number, X, Y, Z, Range"
     IDS_STRING132           "SET GLOBAL SHADOWS OFF%0%?SetGlobalShadowsOff@@YAXXZ"
@@ -124,10 +124,10 @@ STRINGTABLE
 BEGIN
     IDS_STRING144           "REDUCE MESH%LLLLLL%?ReduceMesh@@YAXHHHHHH@Z%Mesh Number, Block Mode, Near Mode, GX, GY, GZ"
     IDS_STRING145           "ATTACH OBJECT TO STATIC%L%?AttachObjectToNodeTree@@YAXH@Z%Object Number"
-    IDS_STRING146           "SET STATIC EFFECT TECHNIQUE%S%?SetNodeTreeEffectTechnique@@YAXK@Z%Technique Name"
+    IDS_STRING146           "SET STATIC EFFECT TECHNIQUE%S%?SetNodeTreeEffectTechnique@@YAX_K@Z%Technique Name"
     IDS_STRING147           "DETACH OBJECT FROM STATIC%L%?DetachObjectFromNodeTree@@YAXH@Z%Object Number"
     IDS_STRING148           "ADD LOD TO OBJECT%LLLF%?AddLODToObject@@YAXHHHM@Z%Object Number, LOD Object, LOD Level, LOD Distance"
-    IDS_STRING149           "SAVE STATIC OBJECTS%S%?SaveNodeTreeObjects@@YAXK@Z%Filename"
+    IDS_STRING149           "SAVE STATIC OBJECTS%S%?SaveNodeTreeObjects@@YAX_K@Z%Filename"
     IDS_STRING150           "MAKE STATIC COLLISION BOX%FFFFFF%?MakeNodeTreeCollisionBox@@YAXMMMMMM@Z%X1, Y1, Z1, X2, Y2, Z2"
 END
 

@@ -74,12 +74,12 @@ static const DbpCommandDesc kGameFXCommands[] = {
     {"ADD STATIC OBJECTS TO LIGHT MAP POOL", "", kDbpVoid, "", &ADD_STATIC_OBJECTS_TO_LIGHT_MAP_POOL_Invoke, 0, 0}, // legacy: ?AddStaticObjectsToLightMapPool@@YAXXZ
     {"ADD OBJECT TO LIGHT MAP POOL", "L", kDbpVoid, "Object Number", &ADD_OBJECT_TO_LIGHT_MAP_POOL_Invoke, 0, 0}, // legacy: ?AddObjectToLightMapPool@@YAXH@Z
     {"ADD LIGHT MAP LIGHT", "FFFFFFFFL", kDbpVoid, "X, Y, Z, Radius, Red, Green, Blue, Brightness, Shadow", &ADD_LIGHT_MAP_LIGHT_Invoke, 0, 0}, // legacy: ?AddLightMapLight@@YAXMMMMMMMMH@Z
-    {"CREATE LIGHT MAPS", "LLS", kDbpVoid, "Texture Size, Texture Quality, LightMapSavePath", &CREATE_LIGHT_MAPS_Invoke, 0, 0}, // legacy: ?CreateLightMaps@@YAXHHK@Z
+    {"CREATE LIGHT MAPS", "LLS", kDbpVoid, "Texture Size, Texture Quality, LightMapSavePath", &CREATE_LIGHT_MAPS_Invoke, 0, 0}, // legacy: ?CreateLightMaps@@YAXHH_K@Z
     {"SET STATIC CULLING", "L", kDbpVoid, "Full Portal Traverse Flag", &SET_STATIC_CULLING_Invoke, 0, 0}, // legacy: ?SetNodeTreeCulling@@YAXH@Z
     {"ADD LIMB TO LIGHT MAP POOL", "LL", kDbpVoid, "", &ADD_LIMB_TO_LIGHT_MAP_POOL_Invoke, 0, 0}, // legacy: ?AddLimbToLightMapPool@@YAXHH@Z
     {"DELETE LIGHT MAP LIGHTS", "", kDbpVoid, "", &DELETE_LIGHT_MAP_LIGHTS_Invoke, 0, 0}, // legacy: ?FlushLightMapLights@@YAXXZ
     {"ADD STATIC SCORCH", "FL", kDbpVoid, "Scorch Size, Scorch Type", &ADD_STATIC_SCORCH_Invoke, 0, 0}, // legacy: ?AddNodeTreeScorch@@YAXMH@Z
-    {"LOAD STATIC OBJECTS", "SL", kDbpVoid, "Filename, Divide Texture Size", &LOAD_STATIC_OBJECTS_Invoke, 0, 0}, // legacy: ?LoadNodeTreeObjects@@YAXKH@Z
+    {"LOAD STATIC OBJECTS", "SL", kDbpVoid, "Filename, Divide Texture Size", &LOAD_STATIC_OBJECTS_Invoke, 0, 0}, // legacy: ?LoadNodeTreeObjects@@YAX_KH@Z
     {"SET STATIC SCORCH", "LLL", kDbpVoid, "Image Number, Width, Height", &SET_STATIC_SCORCH_Invoke, 0, 0}, // legacy: ?SetNodeTreeScorchTexture@@YAXHHH@Z
     {"SET SHADOW LIGHT", "LFFFF", kDbpVoid, "Light Number, X, Y, Z, Range", &SET_SHADOW_LIGHT_Invoke, 0, 0}, // legacy: ?AddNodeTreeLight@@YAXHMMMM@Z
     {"SET GLOBAL SHADOWS OFF", "", kDbpVoid, "", &SET_GLOBAL_SHADOWS_OFF_Invoke, 0, 0}, // legacy: ?SetGlobalShadowsOff@@YAXXZ
@@ -96,9 +96,9 @@ static const DbpCommandDesc kGameFXCommands[] = {
     {"PERFORM CSG INTERSECTION ON VERTEXDATA", "L", kDbpVoid, "Brush Mesh", &PERFORM_CSG_INTERSECTION_ON_VERTEXDATA_Invoke, 0, 0}, // legacy: ?PeformCSGIntersectionOnVertexData@@YAXH@Z
     {"REDUCE MESH", "LLLLLL", kDbpVoid, "Mesh Number, Block Mode, Near Mode, GX, GY, GZ", &REDUCE_MESH_Invoke, 0, 0}, // legacy: ?ReduceMesh@@YAXHHHHHH@Z
     {"ATTACH OBJECT TO STATIC", "L", kDbpVoid, "Object Number", &ATTACH_OBJECT_TO_STATIC_Invoke, 0, 0}, // legacy: ?AttachObjectToNodeTree@@YAXH@Z
-    {"SET STATIC EFFECT TECHNIQUE", "S", kDbpVoid, "Technique Name", &SET_STATIC_EFFECT_TECHNIQUE_Invoke, 0, 0}, // legacy: ?SetNodeTreeEffectTechnique@@YAXK@Z
+    {"SET STATIC EFFECT TECHNIQUE", "S", kDbpVoid, "Technique Name", &SET_STATIC_EFFECT_TECHNIQUE_Invoke, 0, 0}, // legacy: ?SetNodeTreeEffectTechnique@@YAX_K@Z
     {"DETACH OBJECT FROM STATIC", "L", kDbpVoid, "Object Number", &DETACH_OBJECT_FROM_STATIC_Invoke, 0, 0}, // legacy: ?DetachObjectFromNodeTree@@YAXH@Z
     {"ADD LOD TO OBJECT", "LLLF", kDbpVoid, "Object Number, LOD Object, LOD Level, LOD Distance", &ADD_LOD_TO_OBJECT_Invoke, 0, 0}, // legacy: ?AddLODToObject@@YAXHHHM@Z
-    {"SAVE STATIC OBJECTS", "S", kDbpVoid, "Filename", &SAVE_STATIC_OBJECTS_Invoke, 0, 0}, // legacy: ?SaveNodeTreeObjects@@YAXK@Z
+    {"SAVE STATIC OBJECTS", "S", kDbpVoid, "Filename", &SAVE_STATIC_OBJECTS_Invoke, 0, 0}, // legacy: ?SaveNodeTreeObjects@@YAX_K@Z
     {"MAKE STATIC COLLISION BOX", "FFFFFF", kDbpVoid, "X1, Y1, Z1, X2, Y2, Z2", &MAKE_STATIC_COLLISION_BOX_Invoke, 0, 0}, // legacy: ?MakeNodeTreeCollisionBox@@YAXMMMMMM@Z
 };

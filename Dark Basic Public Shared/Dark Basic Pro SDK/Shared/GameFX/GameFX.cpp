@@ -4,6 +4,18 @@
 
 // Includes
 #include "GameFX.h"
+#include "..\Error\CError.h"
+#include <cstdio>
+
+static void ReportMissingBasic3D ( const char* szFuncName )
+{
+	char szMsg[256];
+	snprintf ( szMsg, sizeof ( szMsg ),
+		"GameFX::%s requires DBProBasic3DDebug.dll (%s unavailable)",
+		szFuncName ? szFuncName : "<unknown>",
+		( g_pGlob && g_pGlob->g_Basic3D ) ? "export" : "g_Basic3D module" );
+	RunTimeErrorEx ( RUNTIMEERROR_B3DERROR, szMsg, szFuncName, __FILE__, __LINE__ );
+}
 
 // Global data
 GlobStruct*					g_pGlob = NULL;
@@ -91,7 +103,11 @@ void ReceiveCoreDataPtr ( LPVOID pCore )
 	g_pGlob = (GlobStruct*)pCore;
 
 	// Fill B3D function addresses
-	if( !g_pGlob->g_Basic3D ) return;
+	if ( !g_pGlob || !g_pGlob->g_Basic3D )
+	{
+		ReportMissingBasic3D ( "ReceiveCoreDataPtr" );
+		return;
+	}
 	B3D_CreateNodeTree						= ( tCreateNodeTree )						GetProcAddress ( g_pGlob->g_Basic3D, "?CreateNodeTree@@YAXMMM@Z" );
 	B3D_AddNodeTreeObject					= ( tAddNodeTreeObject )					GetProcAddress ( g_pGlob->g_Basic3D, "?GFAddNodeTreeObject@@YAXHHHHH@Z" );
 	B3D_AddNodeTreeLimb						= ( tAddNodeTreeLimb )						GetProcAddress ( g_pGlob->g_Basic3D, "?GFAddNodeTreeLimb@@YAXHHHHHH@Z" );
@@ -182,182 +198,230 @@ void ReceiveDependenciesHinstance ( LPSTR pDLLName, HINSTANCE hModule )
 // Static
 void CreateNodeTree						( float fX, float fY, float fZ )
 {
-	B3D_CreateNodeTree ( fX, fY, fZ );
+	if ( B3D_CreateNodeTree )
+		B3D_CreateNodeTree ( fX, fY, fZ );
 }
 
 void AddNodeTreeObject					( int iID, int iType, int iArbitaryValue, int iCastShadow, int iPortalBlocker )
 {
-	B3D_AddNodeTreeObject ( iID, iType, iArbitaryValue, iCastShadow, iPortalBlocker );
+	if ( B3D_AddNodeTreeObject )
+		B3D_AddNodeTreeObject ( iID, iType, iArbitaryValue, iCastShadow, iPortalBlocker );
 }
 
 void AddNodeTreeLimb						( int iID, int iLimb, int iType, int iArbitaryValue, int iCastShadow, int iPortalBlocker )
 {
-	B3D_AddNodeTreeLimb ( iID, iLimb, iType, iArbitaryValue, iCastShadow, iPortalBlocker );
+	if ( B3D_AddNodeTreeLimb )
+		B3D_AddNodeTreeLimb ( iID, iLimb, iType, iArbitaryValue, iCastShadow, iPortalBlocker );
 }
 
 void RemoveNodeTreeObject					( int iID )
 {
-	B3D_RemoveNodeTreeObject ( iID );
+	if ( B3D_RemoveNodeTreeObject )
+		B3D_RemoveNodeTreeObject ( iID );
 }
 
 void DeleteNodeTree						( void )
 {
-	B3D_DeleteNodeTree();
+	if ( B3D_DeleteNodeTree )
+		B3D_DeleteNodeTree();
 }
 
 void SetNodeTreeWireframeOn				( void )
 {
-	B3D_SetNodeTreeWireframeOn();
+	if ( B3D_SetNodeTreeWireframeOn )
+		B3D_SetNodeTreeWireframeOn();
 }
 
 void SetNodeTreeWireframeOff				( void )
 {
-	B3D_SetNodeTreeWireframeOff();
+	if ( B3D_SetNodeTreeWireframeOff )
+		B3D_SetNodeTreeWireframeOff();
 }
 
 void MakeNodeTreeCollisionBox				( float fX1, float fY1, float fZ1, float fX2, float fY2, float fZ2 )
 {
-	B3D_MakeNodeTreeCollisionBox ( fX1, fY1, fZ1, fX2, fY2, fZ2 );
+	if ( B3D_MakeNodeTreeCollisionBox )
+		B3D_MakeNodeTreeCollisionBox ( fX1, fY1, fZ1, fX2, fY2, fZ2 );
 }
 
 void SetNodeTreeTextureMode				( int iMode )
 {
-	B3D_SetNodeTreeTextureMode ( iMode );
+	if ( B3D_SetNodeTreeTextureMode )
+		B3D_SetNodeTreeTextureMode ( iMode );
 }
 
 void DisableNodeTreeOcclusion				( void )
 {
-	B3D_DisableNodeTreeOcclusion();
+	if ( B3D_DisableNodeTreeOcclusion )
+		B3D_DisableNodeTreeOcclusion();
 }
 
 void EnableNodeTreeOcclusion				( void )
 {
-	B3D_EnableNodeTreeOcclusion();
+	if ( B3D_EnableNodeTreeOcclusion )
+		B3D_EnableNodeTreeOcclusion();
 }
 
-void SaveNodeTreeObjects					( DWORD dwFilename )
+void SaveNodeTreeObjects					( DWORD_PTR dwFilename )
 {
+	if ( !B3D_SaveNodeTreeObjects )
+	{
+		ReportMissingBasic3D ( "SaveNodeTreeObjects" );
+		return;
+	}
 	B3D_SaveNodeTreeObjects	( (LPSTR)dwFilename );
 }
 
-void SetNodeTreeEffectTechnique					( DWORD dwFilename )
+void SetNodeTreeEffectTechnique					( DWORD_PTR dwFilename )
 {
+	if ( !B3D_SetNodeTreeEffectTechnique )
+	{
+		ReportMissingBasic3D ( "SetNodeTreeEffectTechnique" );
+		return;
+	}
 	B3D_SetNodeTreeEffectTechnique ( (LPSTR)dwFilename );
 }
 
-void LoadNodeTreeObjects					( DWORD dwFilename, int iDivideTextureSize )
+void LoadNodeTreeObjects					( DWORD_PTR dwFilename, int iDivideTextureSize )
 {
+	if ( !B3D_LoadNodeTreeObjects )
+	{
+		ReportMissingBasic3D ( "LoadNodeTreeObjects" );
+		return;
+	}
 	B3D_LoadNodeTreeObjects	( (LPSTR)dwFilename, iDivideTextureSize );
 }
 
 void AttachObjectToNodeTree				( int iID )
 {
-	B3D_AttachObjectToNodeTree ( iID );
+	if ( B3D_AttachObjectToNodeTree )
+		B3D_AttachObjectToNodeTree ( iID );
 }
 
 void DetachObjectFromNodeTree				( int iID )
 {
-	B3D_DetachObjectFromNodeTree ( iID );
+	if ( B3D_DetachObjectFromNodeTree )
+		B3D_DetachObjectFromNodeTree ( iID );
 }
 
 void SetNodeTreePortalsOn					( void )
 {
-	B3D_SetNodeTreePortalsOn();
+	if ( B3D_SetNodeTreePortalsOn )
+		B3D_SetNodeTreePortalsOn();
 }
 
 void SetNodeTreePortalsOff				( void )
 {
-	B3D_SetNodeTreePortalsOff();
+	if ( B3D_SetNodeTreePortalsOff )
+		B3D_SetNodeTreePortalsOff();
 }
 
 void SetNodeTreeCulling ( int iFlag )
 {
-	B3D_SetNodeTreeCulling(iFlag);
+	if ( B3D_SetNodeTreeCulling )
+		B3D_SetNodeTreeCulling(iFlag);
 }
 
 void BuildNodeTreePortals					( void )
 {
-	B3D_BuildNodeTreePortals();
+	if ( B3D_BuildNodeTreePortals )
+		B3D_BuildNodeTreePortals();
 }
 
 void SetNodeTreeScorchTexture				( int iImageID, int iWidth, int iHeight )
 {
-	B3D_SetNodeTreeScorchTexture	( iImageID, iWidth, iHeight );
+	if ( B3D_SetNodeTreeScorchTexture )
+		B3D_SetNodeTreeScorchTexture	( iImageID, iWidth, iHeight );
 }
 
 void AddNodeTreeScorch					( float fSize, int iType )
 {
-	B3D_AddNodeTreeScorch ( fSize, iType );
+	if ( B3D_AddNodeTreeScorch )
+		B3D_AddNodeTreeScorch ( fSize, iType );
 }
 
 void AddNodeTreeLight						( int iLightIndex, float fX, float fY, float fZ, float fRange )
 {
-	B3D_AddNodeTreeLight ( iLightIndex, fX, fY, fZ, fRange );
+	if ( B3D_AddNodeTreeLight )
+		B3D_AddNodeTreeLight ( iLightIndex, fX, fY, fZ, fRange );
 }
 
 // Static Expressions
 DARKSDK int GetStaticHit ( float fOldX1, float fOldY1, float fOldZ1, float fOldX2, float fOldY2, float fOldZ2, float fNX1,   float fNY1,   float fNZ1,   float fNX2,   float fNY2,   float fNZ2   )
 {
+	if ( !B3D_GetStaticHit ) return 0;
 	return B3D_GetStaticHit ( fOldX1, fOldY1, fOldZ1, fOldX2, fOldY2, fOldZ2, fNX1, fNY1, fNZ1, fNX2, fNY2, fNZ2   );
 }
 
 DARKSDK int GetStaticLineOfSight ( float fSx, float fSy, float fSz, float fDx, float fDy, float fDz, float fWidth, float fAccuracy )
 {
+	if ( !B3D_GetStaticLineOfSight ) return 0;
 	return B3D_GetStaticLineOfSight ( fSx, fSy, fSz, fDx, fDy, fDz, fWidth, fAccuracy );
 }
 
 DARKSDK int GetStaticRayCast ( float fSx, float fSy, float fSz, float fDx, float fDy, float fDz )
 {
+	if ( !B3D_GetStaticRayCast ) return 0;
 	return B3D_GetStaticRayCast ( fSx, fSy, fSz, fDx, fDy, fDz );
 }
 
 DARKSDK int GetStaticVolumeCast ( float fX, float fY, float fZ, float fNewX, float fNewY, float fNewZ, float fSize )
 {
+	if ( !B3D_GetStaticVolumeCast ) return 0;
 	return B3D_GetStaticVolumeCast ( fX, fY, fZ, fNewX, fNewY, fNewZ, fSize );
 }
 
 DARKSDK DWORD GetStaticX ( void )
 {
+	if ( !B3D_GetStaticX ) return 0;
 	return B3D_GetStaticX ( );
 }
 
 DARKSDK DWORD GetStaticY ( void )
 {
+	if ( !B3D_GetStaticY ) return 0;
 	return B3D_GetStaticY ( );
 }
 
 DARKSDK DWORD GetStaticZ ( void )
 {
+	if ( !B3D_GetStaticZ ) return 0;
 	return B3D_GetStaticZ ( );
 }
 
 DARKSDK int GetStaticFloor ( void )
 {
+	if ( !B3D_GetStaticFloor ) return 0;
 	return B3D_GetStaticFloor ( );
 }
 
 DARKSDK int GetStaticColCount ( void )
 {
+	if ( !B3D_GetStaticColCount ) return 0;
 	return B3D_GetStaticColCount ( );
 }
 
 DARKSDK int GetStaticColValue ( void )
 {
+	if ( !B3D_GetStaticColValue ) return 0;
 	return B3D_GetStaticColValue ( );
 }
 
 DARKSDK DWORD GetStaticLineOfSightX ( void )
 {
+	if ( !B3D_GetStaticLineOfSightX ) return 0;
 	return B3D_GetStaticLineOfSightX ( );
 }
 
 DARKSDK DWORD GetStaticLineOfSightY ( void )
 {
+	if ( !B3D_GetStaticLineOfSightY ) return 0;
 	return B3D_GetStaticLineOfSightY ( );
 }
 
 DARKSDK DWORD GetStaticLineOfSightZ ( void )
 {
+	if ( !B3D_GetStaticLineOfSightZ ) return 0;
 	return B3D_GetStaticLineOfSightZ ( );
 }
 
@@ -365,83 +429,103 @@ DARKSDK DWORD GetStaticLineOfSightZ ( void )
 
 void PeformCSGUnion						( int iObjectA, int iObjectB )
 {
-	B3D_PeformCSGUnion ( iObjectA, iObjectB );
+	if ( B3D_PeformCSGUnion )
+		B3D_PeformCSGUnion ( iObjectA, iObjectB );
 }
 
 void PeformCSGDifference					( int iObjectA, int iObjectB )
 {
-	B3D_PeformCSGDifference ( iObjectA, iObjectB );
+	if ( B3D_PeformCSGDifference )
+		B3D_PeformCSGDifference ( iObjectA, iObjectB );
 }
 
 void PeformCSGIntersection				( int iObjectA, int iObjectB )
 {
-	B3D_PeformCSGIntersection ( iObjectA, iObjectB );
+	if ( B3D_PeformCSGIntersection )
+		B3D_PeformCSGIntersection ( iObjectA, iObjectB );
 }
 
 void PeformCSGClip						( int iObjectA, int iObjectB )
 {
-	B3D_PeformCSGClip ( iObjectA, iObjectB );
+	if ( B3D_PeformCSGClip )
+		B3D_PeformCSGClip ( iObjectA, iObjectB );
 }
 
 void PeformCSGUnionOnVertexData			( int iBrushMeshID )
 {
-	B3D_PeformCSGUnionOnVertexData ( iBrushMeshID );
+	if ( B3D_PeformCSGUnionOnVertexData )
+		B3D_PeformCSGUnionOnVertexData ( iBrushMeshID );
 }
 
 void PeformCSGDifferenceOnVertexData		( int iBrushMeshID )
 {
-	B3D_PeformCSGDifferenceOnVertexData ( iBrushMeshID );
+	if ( B3D_PeformCSGDifferenceOnVertexData )
+		B3D_PeformCSGDifferenceOnVertexData ( iBrushMeshID );
 }
 
 void PeformCSGIntersectionOnVertexData	( int iBrushMeshID )
 {
-	B3D_PeformCSGIntersectionOnVertexData ( iBrushMeshID );
+	if ( B3D_PeformCSGIntersectionOnVertexData )
+		B3D_PeformCSGIntersectionOnVertexData ( iBrushMeshID );
 }
 
 DARKSDK int  GFObjectBlocking						( int iID, float X1, float Y1, float Z1, float X2, float Y2, float Z2 )
 {
+	if ( !B3D_ObjectBlocking ) return 0;
 	return B3D_ObjectBlocking ( iID, X1, Y1, Z1, X2, Y2, Z2 );
 }
 
 void ReduceMesh							( int iMeshID, int iBlockMode, int iNearMode, int iGX, int iGY, int iGZ )
 {
-	B3D_ReduceMesh ( iMeshID, iBlockMode, iNearMode, iGX, iGY, iGZ );
+	if ( B3D_ReduceMesh )
+		B3D_ReduceMesh ( iMeshID, iBlockMode, iNearMode, iGX, iGY, iGZ );
 }
 
 void MakeLODFromMesh						( int iMeshID, int iVertNum, int iNewMeshID )
 {
-	B3D_MakeLODFromMesh	( iMeshID, iVertNum, iNewMeshID );
+	if ( B3D_MakeLODFromMesh )
+		B3D_MakeLODFromMesh	( iMeshID, iVertNum, iNewMeshID );
 }
 
 // Light Maps
 
 void AddObjectToLightMapPool				( int iID )
 {
-	B3D_AddObjectToLightMapPool ( iID );
+	if ( B3D_AddObjectToLightMapPool )
+		B3D_AddObjectToLightMapPool ( iID );
 }
 
 void AddLimbToLightMapPool				( int iID, int iLimb )
 {
-	B3D_AddLimbToLightMapPool ( iID, iLimb );
+	if ( B3D_AddLimbToLightMapPool )
+		B3D_AddLimbToLightMapPool ( iID, iLimb );
 }
 
 void AddStaticObjectsToLightMapPool		( void )
 {
-	B3D_AddStaticObjectsToLightMapPool();
+	if ( B3D_AddStaticObjectsToLightMapPool )
+		B3D_AddStaticObjectsToLightMapPool();
 }
 
 void AddLightMapLight						( float fX, float fY, float fZ, float fRadius, float fRed, float fGreen, float fBlue, float fBrightness, int bCastShadow )
 {
-	B3D_AddLightMapLight ( fX, fY, fZ, fRadius, fRed, fGreen, fBlue, fBrightness, bCastShadow );
+	if ( B3D_AddLightMapLight )
+		B3D_AddLightMapLight ( fX, fY, fZ, fRadius, fRed, fGreen, fBlue, fBrightness, bCastShadow );
 }
 
 void FlushLightMapLights					( void )
 {
-	B3D_FlushLightMapLights();
+	if ( B3D_FlushLightMapLights )
+		B3D_FlushLightMapLights();
 }
 
-void CreateLightMaps						( int iLMSize, int iLMQuality, DWORD dwPathForLightMaps )
+void CreateLightMaps						( int iLMSize, int iLMQuality, DWORD_PTR dwPathForLightMaps )
 {
+	if ( !B3D_CreateLightMaps )
+	{
+		ReportMissingBasic3D ( "CreateLightMaps" );
+		return;
+	}
 	B3D_CreateLightMaps	( iLMSize, iLMQuality, (LPSTR)dwPathForLightMaps );
 }
 
@@ -449,34 +533,40 @@ void CreateLightMaps						( int iLMSize, int iLMQuality, DWORD dwPathForLightMap
 
 void SetGlobalShadowsOn					( void )
 {
-	B3D_SetGlobalShadowsOn();
+	if ( B3D_SetGlobalShadowsOn )
+		B3D_SetGlobalShadowsOn();
 }
 
 void SetGlobalShadowsOff					( void )
 {
-	B3D_SetGlobalShadowsOff();
+	if ( B3D_SetGlobalShadowsOff )
+		B3D_SetGlobalShadowsOff();
 }
 
 void SetShadowPosition ( int iMode, float fX, float fY, float fZ )
 {
-	B3D_SetShadowPosition (  iMode,  fX,  fY,  fZ );
+	if ( B3D_SetShadowPosition )
+		B3D_SetShadowPosition (  iMode,  fX,  fY,  fZ );
 }
 
 void SetShadowColor ( int iRed, int iGreen, int iBlue, int iAlphaLevel )
 {
-	B3D_SetShadowColor (  iRed,  iGreen,  iBlue,  iAlphaLevel );
+	if ( B3D_SetShadowColor )
+		B3D_SetShadowColor (  iRed,  iGreen,  iBlue,  iAlphaLevel );
 }
 
 void SetShadowShades ( int iShades )
 {
-	B3D_SetShadowShades (  iShades );
+	if ( B3D_SetShadowShades )
+		B3D_SetShadowShades (  iShades );
 }
 
 // Others
 
 void AddLODToObject ( int iCurrentID, int iLODModelID, int iLODLevel, float fDistanceOfLOD )
 {
-	B3D_AddLODToObject ( iCurrentID, iLODModelID, iLODLevel, fDistanceOfLOD );
+	if ( B3D_AddLODToObject )
+		B3D_AddLODToObject ( iCurrentID, iLODModelID, iLODLevel, fDistanceOfLOD );
 }
 
 

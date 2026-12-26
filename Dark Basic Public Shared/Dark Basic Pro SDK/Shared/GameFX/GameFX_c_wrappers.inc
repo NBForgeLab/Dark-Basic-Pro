@@ -217,7 +217,7 @@ static DbpStatus CREATE_LIGHT_MAPS_Invoke(const DbpCallContext* ctx,
                                     const DbpValue* args,
                                     DbpValue* ret) {
     (void)ctx;
-    CreateLightMaps(args[0].as.i32, args[1].as.i32, static_cast<DWORD>(args[2].as.str));
+    CreateLightMaps(args[0].as.i32, args[1].as.i32, args[2].as.str);
     (void)ret;
     return kDbpOk;
 }
@@ -258,7 +258,7 @@ static DbpStatus LOAD_STATIC_OBJECTS_Invoke(const DbpCallContext* ctx,
                                     const DbpValue* args,
                                     DbpValue* ret) {
     (void)ctx;
-    LoadNodeTreeObjects(static_cast<DWORD>(args[0].as.str), args[1].as.i32);
+    LoadNodeTreeObjects(args[0].as.str, args[1].as.i32);
     (void)ret;
     return kDbpOk;
 }
@@ -396,7 +396,7 @@ static DbpStatus SET_STATIC_EFFECT_TECHNIQUE_Invoke(const DbpCallContext* ctx,
                                     const DbpValue* args,
                                     DbpValue* ret) {
     (void)ctx;
-    SetNodeTreeEffectTechnique(static_cast<DWORD>(args[0].as.str));
+    SetNodeTreeEffectTechnique(args[0].as.str);
     (void)ret;
     return kDbpOk;
 }
@@ -420,7 +420,7 @@ static DbpStatus SAVE_STATIC_OBJECTS_Invoke(const DbpCallContext* ctx,
                                     const DbpValue* args,
                                     DbpValue* ret) {
     (void)ctx;
-    SaveNodeTreeObjects(static_cast<DWORD>(args[0].as.str));
+    SaveNodeTreeObjects(args[0].as.str);
     (void)ret;
     return kDbpOk;
 }
