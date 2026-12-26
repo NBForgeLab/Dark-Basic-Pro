@@ -1757,13 +1757,15 @@ DARKSDK_DLL LPD3DXMESH LocalMeshToDXMesh ( sMesh* pMesh, CONST LPD3DVERTEXELEMEN
 	//}
 
 	// if too big, create a 32bit index buffer XMesh
+	// Always use D3DXMESH_SYSTEMMEM: LocalMeshToDXMesh produces a CPU-staging
+	// mesh and D3DXMESH_MANAGED fails with D3DERR_INVALIDCALL on Direct3D9Ex.
 	if ( dwFaces*3 > 0x0000FFFF )
 	{
 		// create dx mesh
 		if ( dwFVF==0 )
-			D3DXCreateMesh ( dwFaces, dwVertices, D3DXMESH_MANAGED | D3DXMESH_32BIT, pMesh->pVertexDeclaration, m_pD3D, &pOriginalMesh );
+			D3DXCreateMesh ( dwFaces, dwVertices, D3DXMESH_SYSTEMMEM | D3DXMESH_32BIT, pMesh->pVertexDeclaration, m_pD3D, &pOriginalMesh );
 		else
-			D3DXCreateMeshFVF ( dwFaces, dwVertices, D3DXMESH_MANAGED | D3DXMESH_32BIT, dwFVF, m_pD3D, &pOriginalMesh );
+			D3DXCreateMeshFVF ( dwFaces, dwVertices, D3DXMESH_SYSTEMMEM | D3DXMESH_32BIT, dwFVF, m_pD3D, &pOriginalMesh );
 
 		// if failed to create dx mesh
 		if ( pOriginalMesh==NULL)
@@ -1807,17 +1809,17 @@ DARKSDK_DLL LPD3DXMESH LocalMeshToDXMesh ( sMesh* pMesh, CONST LPD3DVERTEXELEMEN
 		{
 			// create LARGE dx mesh
 			if ( dwFVF==0 )
-				D3DXCreateMesh ( dwFaces, dwVertices, D3DXMESH_MANAGED | D3DXMESH_32BIT, pMesh->pVertexDeclaration, m_pD3D, &pOriginalMesh );
+				D3DXCreateMesh ( dwFaces, dwVertices, D3DXMESH_SYSTEMMEM | D3DXMESH_32BIT, pMesh->pVertexDeclaration, m_pD3D, &pOriginalMesh );
 			else
-				D3DXCreateMeshFVF ( dwFaces, dwVertices, D3DXMESH_MANAGED | D3DXMESH_32BIT, dwFVF, m_pD3D, &pOriginalMesh );
+				D3DXCreateMeshFVF ( dwFaces, dwVertices, D3DXMESH_SYSTEMMEM | D3DXMESH_32BIT, dwFVF, m_pD3D, &pOriginalMesh );
 		}
 		else
 		{
 			// create dx mesh
 			if ( dwFVF==0 )
-				D3DXCreateMesh ( dwFaces, dwVertices, D3DXMESH_MANAGED, pMesh->pVertexDeclaration, m_pD3D, &pOriginalMesh );
+				D3DXCreateMesh ( dwFaces, dwVertices, D3DXMESH_SYSTEMMEM, pMesh->pVertexDeclaration, m_pD3D, &pOriginalMesh );
 			else
-				D3DXCreateMeshFVF ( dwFaces, dwVertices, D3DXMESH_MANAGED, dwFVF, m_pD3D, &pOriginalMesh );
+				D3DXCreateMeshFVF ( dwFaces, dwVertices, D3DXMESH_SYSTEMMEM, dwFVF, m_pD3D, &pOriginalMesh );
 		}
 
 		// if failed to create dx mesh
@@ -1844,16 +1846,17 @@ DARKSDK_DLL LPD3DXMESH LocalMeshToDXMesh ( sMesh* pMesh, CONST LPD3DVERTEXELEMEN
 	}
 
 	// modify mesh if vertex format overwrite in place
+	const DWORD dwCloneOptions = D3DXMESH_SYSTEMMEM | ( pOriginalMesh->GetOptions() & D3DXMESH_32BIT );
 	if ( dwFVFOverride > 0 )
 	{
 		// When converting mesh to FVF standard
-		pOriginalMesh->CloneMeshFVF ( 0, dwFVFOverride, m_pD3D, &pNewMesh );
+		pOriginalMesh->CloneMeshFVF ( dwCloneOptions, dwFVFOverride, m_pD3D, &pNewMesh );
 		SAFE_RELEASE ( pOriginalMesh );
 	}
 	else if ( pDeclarationOverride!=NULL )
 	{
 		// When converting mesh to shader Declaration
-		pOriginalMesh->CloneMesh ( 0, pDeclarationOverride, m_pD3D, &pNewMesh );
+		pOriginalMesh->CloneMesh ( dwCloneOptions, pDeclarationOverride, m_pD3D, &pNewMesh );
 		SAFE_RELEASE ( pOriginalMesh );
 	}
 	else
@@ -5667,6 +5670,113 @@ DARKSDK_DLL bool DBOFileExist ( LPSTR pFilename )
 	return false;
 }
 
+static HMODULE LoadConverterDLL ( const char* pDLLName, bool* pbOwnsModule )
+{
+	if ( pbOwnsModule ) *pbOwnsModule = false;
+	if ( !pDLLName || !pDLLName[0] ) return NULL;
+
+	// 1. Already loaded in process (non-owning handle; caller must not FreeLibrary).
+	if ( HMODULE hExisting = GetModuleHandleA ( pDLLName ) )
+		return hExisting;
+
+	auto tryLoadFromDir = [pDLLName, pbOwnsModule]( const char* szDir, const char* szSubDir ) -> HMODULE
+	{
+		if ( !szDir || !szDir[0] ) return NULL;
+		char szPath[MAX_PATH] = {};
+		const size_t baseLen = strlen ( szDir );
+		const bool hasSlash = ( szDir[baseLen - 1] == '\\' || szDir[baseLen - 1] == '/' );
+		const char* sep = hasSlash ? "" : "\\";
+		const char* sub = szSubDir ? szSubDir : "";
+		if ( baseLen + strlen ( sep ) + strlen ( sub ) + strlen ( pDLLName ) >= MAX_PATH )
+			return NULL;
+		strcpy ( szPath, szDir );
+		strcat ( szPath, sep );
+		strcat ( szPath, sub );
+		strcat ( szPath, pDLLName );
+		if ( HMODULE hLoaded = LoadLibraryA ( szPath ) )
+		{
+			if ( pbOwnsModule ) *pbOwnsModule = true;
+			return hLoaded;
+		}
+		return NULL;
+	};
+
+	// 2. Same directory as the DLL containing DBOFormat.cpp (e.g. Compiler\plugins\).
+	HMODULE hSelf = NULL;
+	if ( GetModuleHandleExA (
+			GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			reinterpret_cast<LPCSTR>( &LoadConverterDLL ),
+			&hSelf ) && hSelf )
+	{
+		char szDir[MAX_PATH] = {};
+		DWORD nLen = GetModuleFileNameA ( hSelf, szDir, MAX_PATH );
+		if ( nLen > 0 && nLen < MAX_PATH )
+		{
+			char* pSlash = strrchr ( szDir, '\\' );
+			char* pFwd = strrchr ( szDir, '/' );
+			if ( pFwd && ( !pSlash || pFwd > pSlash ) ) pSlash = pFwd;
+			if ( pSlash )
+			{
+				*( pSlash + 1 ) = '\0';
+				if ( HMODULE hLoaded = tryLoadFromDir ( szDir, NULL ) )
+					return hLoaded;
+			}
+		}
+	}
+
+	// 3. Unpack directory (and its plugins\ subdir) if available.
+	if ( g_pGlob && g_pGlob->pEXEUnpackDirectory && g_pGlob->pEXEUnpackDirectory[0] )
+	{
+		if ( HMODULE hLoaded = tryLoadFromDir ( g_pGlob->pEXEUnpackDirectory, NULL ) )
+			return hLoaded;
+		if ( HMODULE hLoaded = tryLoadFromDir ( g_pGlob->pEXEUnpackDirectory, "plugins\\" ) )
+			return hLoaded;
+	}
+
+	// 4. Executable directory subdirs (standard search path below handles EXE dir itself).
+	{
+		char szExeDir[MAX_PATH] = {};
+		DWORD nLen = GetModuleFileNameA ( NULL, szExeDir, MAX_PATH );
+		if ( nLen > 0 && nLen < MAX_PATH )
+		{
+			char* pSlash = strrchr ( szExeDir, '\\' );
+			char* pFwd = strrchr ( szExeDir, '/' );
+			if ( pFwd && ( !pSlash || pFwd > pSlash ) ) pSlash = pFwd;
+			if ( pSlash )
+			{
+				*( pSlash + 1 ) = '\0';
+				if ( HMODULE hLoaded = tryLoadFromDir ( szExeDir, "plugins\\" ) )
+					return hLoaded;
+				if ( HMODULE hLoaded = tryLoadFromDir ( szExeDir, "Files\\plugins\\" ) )
+					return hLoaded;
+				if ( HMODULE hLoaded = tryLoadFromDir ( szExeDir, "..\\..\\Compiler\\plugins\\" ) )
+					return hLoaded;
+			}
+		}
+	}
+
+	// 5. Current working directory subdirs (covers standalone probes run from Projects\FPSCREATOR).
+	{
+		char szCwd[MAX_PATH] = {};
+		DWORD nLen = GetCurrentDirectoryA ( MAX_PATH, szCwd );
+		if ( nLen > 0 && nLen < MAX_PATH )
+		{
+			if ( HMODULE hLoaded = tryLoadFromDir ( szCwd, "plugins\\" ) )
+				return hLoaded;
+			if ( HMODULE hLoaded = tryLoadFromDir ( szCwd, "Files\\plugins\\" ) )
+				return hLoaded;
+		}
+	}
+
+	// 6. Standard LoadLibrary search path fallback.
+	if ( HMODULE hLoaded = LoadLibraryA ( pDLLName ) )
+	{
+		if ( pbOwnsModule ) *pbOwnsModule = true;
+		return hLoaded;
+	}
+	return NULL;
+}
+
 DARKSDK_DLL bool ConvertToDBOBlock ( LPSTR pFilename, LPSTR pExtension, DWORD_PTR* ppDBOBlock, DWORD* pdwBlockSize )
 {
 	// result var
@@ -5715,7 +5825,7 @@ DARKSDK_DLL bool ConvertToDBOBlock ( LPSTR pFilename, LPSTR pExtension, DWORD_PT
 		{
 			// Create local memory for block
 			*pdwBlockSize = dwTempSize;
-			*ppDBOBlock = (DWORD) new char [ dwTempSize ];
+			*ppDBOBlock = (DWORD_PTR) new char [ dwTempSize ];
 			memcpy ( (LPSTR)*ppDBOBlock, (LPSTR)pTempBlock, dwTempSize );
 
 			// success
@@ -5742,7 +5852,8 @@ DARKSDK_DLL bool ConvertToDBOBlock ( LPSTR pFilename, LPSTR pExtension, DWORD_PT
 	#endif
 
 	// load DLL
-	HMODULE hDLLModule = LoadLibrary ( pDLLName );
+	bool bOwnsModule = false;
+	HMODULE hDLLModule = LoadConverterDLL ( pDLLName, &bOwnsModule );
 
 	// check if DLL exists
 	if ( hDLLModule )
@@ -5750,15 +5861,18 @@ DARKSDK_DLL bool ConvertToDBOBlock ( LPSTR pFilename, LPSTR pExtension, DWORD_PT
 		// Get Convert Functions
 		typedef void ( *VOIDVOID ) ( void );
 		typedef void ( *PASSCORE ) ( LPVOID );
+		typedef void ( *SETD3DDEV ) ( IDirect3DDevice9* );
 		typedef void ( *FREEFUNCTION ) ( LPSTR );
 		typedef bool ( *CONVERTFUNCTION ) ( LPSTR, DWORD_PTR*, DWORD* );
 		PASSCORE pPassCoreFn = (PASSCORE) GetProcAddress ( hDLLModule, "PassCoreData" );
+		SETD3DDEV pSetD3DDevFn = (SETD3DDEV) GetProcAddress ( hDLLModule, "SetDirect3DDevice" );
 		VOIDVOID pSetLegacyModeOn = (VOIDVOID) GetProcAddress ( hDLLModule, "SetLegacyModeOn" );
 		CONVERTFUNCTION pConvertFn = (CONVERTFUNCTION) GetProcAddress ( hDLLModule, "Convert" );
 		FREEFUNCTION pFree = (FREEFUNCTION) GetProcAddress ( hDLLModule, "Free" );
 
-		// Pass Core Ptr
+		// Pass Core Ptr & live D3D9 device (bypasses GetModuleHandle under MemoryPE)
 		if ( pPassCoreFn ) pPassCoreFn ( g_pGlob );
+		if ( pSetD3DDevFn && m_pD3D ) pSetD3DDevFn ( m_pD3D );
 
 		// Set LEGACY ON
 		if ( g_bSwitchLegacyOn==true && pSetLegacyModeOn ) pSetLegacyModeOn();
@@ -5791,8 +5905,9 @@ DARKSDK_DLL bool ConvertToDBOBlock ( LPSTR pFilename, LPSTR pExtension, DWORD_PT
 		return bResult;
 	}
 
-	// Free DLL
-	FreeLibrary ( hDLLModule );
+	// Free DLL only if we called LoadLibraryA for it
+	if ( bOwnsModule )
+		FreeLibrary ( hDLLModule );
 
 	// okay
 	return bResult;

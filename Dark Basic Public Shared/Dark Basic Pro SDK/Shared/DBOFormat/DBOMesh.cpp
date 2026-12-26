@@ -3041,7 +3041,8 @@ HRESULT GenerateDXShadowVolumeMeshForShader( ID3DXMesh *pMesh, ID3DXMesh **ppOut
     *ppOutMesh = NULL;
 
     // Convert the input mesh to a format same as the output mesh using 32-bit index.
-    hr = pMesh->CloneMesh( D3DXMESH_32BIT, SHADOWVERT::Decl, m_pD3D, &pInputMesh );
+    // Explicit D3DXMESH_SYSTEMMEM avoids defaulting to D3DXMESH_MANAGED (invalid on D3D9Ex).
+    hr = pMesh->CloneMesh( D3DXMESH_SYSTEMMEM | D3DXMESH_32BIT, SHADOWVERT::Decl, m_pD3D, &pInputMesh );
     if( FAILED( hr ) )
         return hr;
 
@@ -3093,7 +3094,7 @@ HRESULT GenerateDXShadowVolumeMeshForShader( ID3DXMesh *pMesh, ID3DXMesh **ppOut
             ID3DXMesh *pNewMesh;
             hr = D3DXCreateMesh( dwVertexToCreate,
                                  pInputMesh->GetNumFaces() * 3,
-                                 D3DXMESH_32BIT,
+                                 D3DXMESH_SYSTEMMEM | D3DXMESH_32BIT,
                                  SHADOWVERT::Decl,
                                  m_pD3D,
                                  &pNewMesh );
@@ -3317,7 +3318,7 @@ HRESULT GenerateDXShadowVolumeMeshForShader( ID3DXMesh *pMesh, ID3DXMesh **ppOut
                     // Make enough room in IB for the face and up to 3 quads for each patching face
                     hr = D3DXCreateMesh( nNextIndex / 3 + nNumMaps * 7,
                                          ( pInputMesh->GetNumFaces() + nNumMaps ) * 3,
-                                         D3DXMESH_32BIT,
+                                         D3DXMESH_SYSTEMMEM | D3DXMESH_32BIT,
                                          SHADOWVERT::Decl,
                                          m_pD3D,
                                          &pPatchMesh );
@@ -3533,7 +3534,7 @@ cleanup:;
                     ID3DXMesh *pFinalMesh;
                     hr = D3DXCreateMesh( nNextIndex / 3,  // Exact number of faces
                                          ( pInputMesh->GetNumFaces() + nNumMaps ) * 3,
-                                         D3DXMESH_WRITEONLY | ( bNeed32Bit ? D3DXMESH_32BIT : 0 ),
+                                         D3DXMESH_SYSTEMMEM | ( bNeed32Bit ? D3DXMESH_32BIT : 0 ),
                                          SHADOWVERT::Decl,
                                          m_pD3D,
                                          &pFinalMesh );
@@ -4729,6 +4730,8 @@ bool MakeLODMeshFromMesh ( sMesh* pMeshIn, int iVertexNum, sMesh** ppMeshOut )
 
 	// load DX mesh from DBO mesh
 	pMesh = LocalMeshToDXMesh ( pMeshIn, NULL, 0 );
+	if ( !pMesh )
+		return false;
 
 	// create an adjacency buffer if not got one
 	if ( pAdjacencyBuffer==NULL )
@@ -4800,7 +4803,7 @@ bool MakeLODMeshFromMesh ( sMesh* pMeshIn, int iVertexNum, sMesh** ppMeshOut )
 	// seems PM needs normals?!?
     if ( !(pMesh->GetFVF() & D3DFVF_NORMAL) )
     {
-        hr = pMesh->CloneMeshFVF( dw32BitFlag|D3DXMESH_MANAGED, pMesh->GetFVF() | D3DFVF_NORMAL, m_pD3D, &pTempMesh );
+        hr = pMesh->CloneMeshFVF( dw32BitFlag|D3DXMESH_SYSTEMMEM, pMesh->GetFVF() | D3DFVF_NORMAL, m_pD3D, &pTempMesh );
         if (FAILED(hr))
 		{
 			// failed
@@ -4834,7 +4837,7 @@ bool MakeLODMeshFromMesh ( sMesh* pMeshIn, int iVertexNum, sMesh** ppMeshOut )
     cVerticesMax = pPMesh->GetMaxVertices();
 
     // clone pmesh
-    hr = pPMesh->ClonePMeshFVF( D3DXMESH_MANAGED | D3DXMESH_VB_SHARE, pPMesh->GetFVF(), m_pD3D, &m_pPMeshFull );
+    hr = pPMesh->ClonePMeshFVF( dw32BitFlag | D3DXMESH_SYSTEMMEM | D3DXMESH_VB_SHARE, pPMesh->GetFVF(), m_pD3D, &m_pPMeshFull );
     if (FAILED(hr))
     {
 		// failed
@@ -4866,7 +4869,7 @@ bool MakeLODMeshFromMesh ( sMesh* pMeshIn, int iVertexNum, sMesh** ppMeshOut )
 	// create DBO mesh from DX mesh
 	if ( ppMeshOut )
 	{
-		m_pPMeshFull->CloneMeshFVF ( 0, m_pPMeshFull->GetFVF(), m_pD3D, &pMesh );
+		m_pPMeshFull->CloneMeshFVF ( dw32BitFlag | D3DXMESH_SYSTEMMEM, m_pPMeshFull->GetFVF(), m_pD3D, &pMesh );
 		SAFE_RELEASE ( m_pPMeshFull );
 		*ppMeshOut = new sMesh;
 		UpdateLocalMeshWithDXMesh ( *ppMeshOut, pMesh );

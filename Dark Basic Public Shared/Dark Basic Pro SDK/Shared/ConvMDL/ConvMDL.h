@@ -46,7 +46,8 @@
 extern "C"
 {
 	DARKSDK void	PassCoreData	( LPVOID pGlobPtr );
-	DARKSDK	bool	Convert			( LPSTR pFilename, DWORD *pBlock, DWORD* pdwSize );
+	DARKSDK void	SetDirect3DDevice ( IDirect3DDevice9* pDevice );
+	DARKSDK	bool	Convert			( LPSTR pFilename, DWORD_PTR *pBlock, DWORD* pdwSize );
 	DARKSDK void	Free			( LPSTR );
 }
 #else

@@ -8,6 +8,7 @@
 //////////////////////////////////////////////////////////////////////////////////
 #include "DBORawMesh.h"
 #include "DBOMesh.h"
+#include <cstdio>
 
 // Mesh Load Functions
 
@@ -21,9 +22,11 @@ DARKSDK_DLL bool LoadRawMesh ( LPSTR pFilename, sMesh** ppMesh )
 	ID3DXMesh* pNewMesh = NULL;
 	DWORD dwMaterials = 0;
 
-	// load the X file as a mesh
+	// Load into system memory so Direct3D9Ex (which forbids D3DPOOL_MANAGED /
+	// D3DXMESH_MANAGED) succeeds; UpdateLocalMeshWithDXMesh immediately copies
+	// the vertex/index data into sMesh and releases pNewMesh.
 	HRESULT hRes = D3DXLoadMeshFromX(	pFilename,
-										D3DXMESH_MANAGED,
+										D3DXMESH_SYSTEMMEM,
 										m_pD3D,
 										&pAdjacency,
 										&pMaterials,
@@ -59,6 +62,10 @@ DARKSDK_DLL bool LoadRawMesh ( LPSTR pFilename, sMesh** ppMesh )
 		// bResult = false;
 
 		// 220513 - if fail, create empty mesh for FPSC grace
+		char szDiag[512];
+		snprintf ( szDiag, sizeof(szDiag), "LoadRawMesh failed for '%s' (HRESULT=0x%08lX); returning empty grace mesh\n",
+			pFilename ? pFilename : "(null)", static_cast<unsigned long>(hRes) );
+		OutputDebugStringA ( szDiag );
 		bResult = true;
 		*ppMesh = new sMesh;
 		memset ( *ppMesh, 0, sizeof(sMesh) );
@@ -72,6 +79,7 @@ DARKSDK_DLL bool LoadRawMesh ( LPSTR pFilename, sMesh** ppMesh )
 	// free the mesh and buffers
 	SAFE_RELEASE ( pAdjacency );
 	SAFE_RELEASE ( pMaterials );
+	SAFE_RELEASE ( pEffectInstances );
 	SAFE_RELEASE ( pNewMesh );
 
 	// okay
@@ -88,6 +96,7 @@ DARKSDK_DLL bool SaveRawMesh ( LPSTR pFilename, sMesh* pMesh )
 
 	// get dx mesh from local mesh
 	LPD3DXMESH pDXMesh = LocalMeshToDXMesh ( pMesh, NULL, 0 );
+	if ( !pDXMesh ) return false;
 
 	// save out dx mesh
 	if ( SUCCEEDED ( D3DXSaveMeshToX (	pFilename, 

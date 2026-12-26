@@ -13,17 +13,9 @@ _CrtMemState g_crt_mem_state;
 
 #ifndef DARKSDK_COMPILE
 	#include <initguid.h>
-	#include "dxfile.h"
 #endif
 
-#define IMPL_GUID(name, l, w1, w2, b1, b2, b3, b4, b5, b6, b7, b8)\
-	EXTERN_C const GUID DECLSPEC_SELECTANY name = { l, w1, w2, { b1, b2,  b3,  b4,  b5,  b6,  b7,  b8 } }
-
-IMPL_GUID(DBIID_IDirectXFileData,           0x3d82ab44, 0x62da, 0x11cf, 0xab, 0x39, 0x0, 0x20, 0xaf, 0x71, 0xe4, 0x33);
-IMPL_GUID(DBIID_IDirectXFileDataReference,  0x3d82ab45, 0x62da, 0x11cf, 0xab, 0x39, 0x0, 0x20, 0xaf, 0x71, 0xe4, 0x33);
-
 // lee - 060206 - added during upgrade to DEC2005 version (not sure why d3dx9mesh.h not used)
-// it could be initguid and dxfile.h is doing something..
 // perhaps initguid must preceed DEFINE_GUID calls?!?
 DEFINE_GUID(DXFILEOBJ_XSkinMeshHeader,
 0x3cf169ce, 0xff7c, 0x44ab, 0x93, 0xc0, 0xf7, 0x8f, 0x62, 0xd1, 0x72, 0xe2);
@@ -149,7 +141,7 @@ DARKSDK bool	Load ( char* szFilename );
 DARKSDK bool	LoadModelData ( char* szFilename, sFrame* pFrame, bool bAnim );
 DARKSDK bool	Delete ( void );
 
-DARKSDK bool    ParseXFileData ( IDirectXFileData* pDataObj, sFrame* pParentFrame, LPCSTR szTexturePath, sAnimationSet *pParentAnim, sAnimation *pCurrentAnim, bool bAnim );
+DARKSDK bool    ParseXFileData ( ID3DXFileData* pDataObj, sFrame* pParentFrame, LPCSTR szTexturePath, sAnimationSet *pParentAnim, sAnimation *pCurrentAnim, bool bAnim );
 DARKSDK bool    MapFramesToBones ( sMesh** pMesh, sFrame *Frame, int iCount );
 DARKSDK bool    MapFramesToAnimations ( sObject* pObject );
 DARKSDK void    SetupTextures ( sMesh* pMesh, D3DXMATERIAL* pMaterials, DWORD dwCount, DWORD* pAttribute, DWORD dwIndexCount );
@@ -163,25 +155,40 @@ DARKSDK bool    SplitAnySolidMultiMeshes ( void );
 //#endif
 
 
+static bool g_bExternalD3D = false;
+
+DARKSDK void SetDirect3DDevice ( IDirect3DDevice9* pDevice )
+{
+	m_pD3D = pDevice;
+	g_bExternalD3D = ( pDevice != NULL );
+}
+
 DARKSDK bool GetD3DFromModule ( HINSTANCE hSetup )
 {
 	#ifndef DARKSDK_COMPILE
+	if ( m_pD3D != NULL )
+		return true;
 	// get module
 	if ( !hSetup )
 	{
-		g_hSetup = LoadLibrary ( "DBProSetupDebug.dll" );
-		if ( !g_hSetup ) return false;
-		hSetup = g_hSetup;
+		hSetup = GetModuleHandleA ( "DBProSetupDebug.dll" );
+		if ( !hSetup )
+		{
+			g_hSetup = LoadLibraryA ( "DBProSetupDebug.dll" );
+			if ( !g_hSetup ) return false;
+			hSetup = g_hSetup;
+		}
 	}
 	#endif
 
 	// get d3d ptr
 	#ifndef DARKSDK_COMPILE
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 	#else
 		g_GFX_GetDirect3DDevice = dbGetDirect3DDevice;
 	#endif
 
+	if ( !g_GFX_GetDirect3DDevice ) return false;
 	m_pD3D                  = g_GFX_GetDirect3DDevice ( );
 
 	// okay
@@ -439,66 +446,47 @@ DARKSDK bool LoadModelData ( char* szFilename, sFrame* pFrame, bool bAnim )
 	SAFE_MEMORY ( pFrame );
 
 	// setup variables
-	IDirectXFile*			pDXFile       = NULL;	// file interface
-	IDirectXFileEnumObject* pDXEnum       = NULL;	// object interface
-	IDirectXFileData*		pDXData       = NULL;	// data interface
+	ID3DXFile*				pDXFile       = NULL;	// file interface
+	ID3DXFileEnumObject*	pDXEnum       = NULL;	// object interface
+	ID3DXFileData*			pDXData       = NULL;	// data interface
 	LPCSTR					szTexturePath = "";		// default texture path
-	// create the file object
-	typedef HRESULT (WINAPI *pfnDXFileCreate)(LPDIRECTXFILE*);
-	static pfnDXFileCreate pDXFileCreate = NULL;
-	if (!pDXFileCreate)
-	{
-		HMODULE hMod = LoadLibraryA("d3dxof.dll");
-		if (hMod) pDXFileCreate = (pfnDXFileCreate)GetProcAddress(hMod, "DirectXFileCreate");
-	}
-	if (pDXFileCreate)
-	{
-		if (FAILED(pDXFileCreate(&pDXFile))) return false;
-	}
-	else
-	{
-		if (FAILED(CoCreateInstance(CLSID_CDirectXFile, NULL, CLSCTX_INPROC_SERVER, IID_IDirectXFile, (void**)&pDXFile)))
-			return false;
-	}
+
+	// create the D3DX .X file object (64-bit safe; legacy d3dxof.dll is 32-bit only on Windows)
+	if ( FAILED ( D3DXFileCreate ( &pDXFile ) ) )
+		return false;
 
 	// register the templates from RM
-	if ( FAILED ( pDXFile->RegisterTemplates ( ( LPVOID ) D3DRM_XTEMPLATES, D3DRM_XTEMPLATE_BYTES ) ) )
+	if ( FAILED ( pDXFile->RegisterTemplates ( ( LPCVOID ) D3DRM_XTEMPLATES, D3DRM_XTEMPLATE_BYTES ) ) )
+	{
+		SAFE_RELEASE ( pDXFile );
 		return false;
-
-//	// leeadd - 171003 - this registers manual templates stored in the xfile itself
-//	HANDLE hfile = CreateFile ( szFilename, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
-//	if ( hfile != INVALID_HANDLE_VALUE )
-//	{
-//		DWORD dwBufferSize = GetFileSize ( hfile, 0 );
-//		LPSTR pBuffer = new char[dwBufferSize];
-//		DWORD bytesread=0;
-//		ReadFile(hfile, pBuffer, dwBufferSize, &bytesread, NULL );
-//		pDXFile->RegisterTemplates ( ( LPVOID ) pBuffer, dwBufferSize );
-//		SAFE_DELETE(pBuffer);
-//		CloseHandle ( hfile );
-//	}
-//	else
-//		return false;
-
-	// mem leak dump check
-//	_CrtMemDumpAllObjectsSince( &g_crt_mem_state );
-
-	// snapshot
-//	_CrtMemCheckpoint ( &g_crt_mem_state );
+	}
 
 	// create an enumeration object
-	if ( FAILED ( pDXFile->CreateEnumObject ( ( LPVOID ) szFilename, DXFILELOAD_FROMFILE, &pDXEnum ) ) )
-		return false;
-
-	// loop through all objects looking for the frames and meshes
-	while ( SUCCEEDED ( pDXEnum->GetNextDataObject ( &pDXData ) ) )
+	if ( FAILED ( pDXFile->CreateEnumObject ( ( LPCVOID ) szFilename, D3DXF_FILELOAD_FROMFILE, &pDXEnum ) ) )
 	{
-		// check the current block of data
-		if ( !ParseXFileData ( pDXData, pFrame, szTexturePath, NULL, NULL, bAnim ) )
-			return false;
-		
-		// release it
-		SAFE_RELEASE ( pDXData );
+		SAFE_RELEASE ( pDXFile );
+		return false;
+	}
+
+	// loop through all top-level objects looking for frames and meshes
+	SIZE_T nChildren = 0;
+	if ( SUCCEEDED ( pDXEnum->GetChildren ( &nChildren ) ) )
+	{
+		for ( SIZE_T iChild = 0; iChild < nChildren; iChild++ )
+		{
+			if ( FAILED ( pDXEnum->GetChild ( iChild, &pDXData ) ) || !pDXData )
+				continue;
+
+			const bool bOk = ParseXFileData ( pDXData, pFrame, szTexturePath, NULL, NULL, bAnim );
+			SAFE_RELEASE ( pDXData );
+			if ( !bOk )
+			{
+				SAFE_RELEASE ( pDXEnum );
+				SAFE_RELEASE ( pDXFile );
+				return false;
+			}
+		}
 	}
 
 	// release dx handles
@@ -599,11 +587,18 @@ DARKSDK bool Convert ( LPSTR pFilename, DWORD_PTR* pBlock, DWORD* pdwSize )
 
 DARKSDK void Free ( LPSTR pBlock )
 {
-	// delete block
-	SAFE_DELETE(pBlock);
+	// delete block (allocated with new char[dwSize] in DBOConvertObjectToBlock)
+	SAFE_DELETE_ARRAY(pBlock);
 
 	// free object
 	Delete();
+
+	// reset externally supplied device pointer
+	if ( g_bExternalD3D )
+	{
+		m_pD3D = NULL;
+		g_bExternalD3D = false;
+	}
 
 	// free local DLL hook
 	if ( g_hSetup )
@@ -613,15 +608,16 @@ DARKSDK void Free ( LPSTR pBlock )
 	}
 }
 
-DARKSDK bool XFILE_GetTemplateInfo ( IDirectXFileData* pDataObj, const GUID** guidType, char** szName )
+DARKSDK bool XFILE_GetTemplateInfo ( ID3DXFileData* pDataObj, GUID* guidType, char** szName )
 {
 	// gets the template info - identifier and name
 
 	// make sure we have a valid DX file interface
 	SAFE_MEMORY ( pDataObj );
+	SAFE_MEMORY ( guidType );
 
 	// set size to 0
-	DWORD dwSize = 0;
+	SIZE_T dwSize = 0;
 
 	// get the template type
 	if ( FAILED ( pDataObj->GetType ( guidType ) ) )
@@ -688,7 +684,7 @@ DARKSDK bool XFILE_CreateFrame ( sFrame** ppFrame, sFrame* pParentFrame, sFrame*
 	return true;
 }
 
-DARKSDK bool XFILE_CreateTransformationMatrix ( IDirectXFileData* pDataObj, sFrame* pParentFrame )
+DARKSDK bool XFILE_CreateTransformationMatrix ( ID3DXFileData* pDataObj, sFrame* pParentFrame )
 {
 	// get the frame transformation matrix
 
@@ -697,16 +693,17 @@ DARKSDK bool XFILE_CreateTransformationMatrix ( IDirectXFileData* pDataObj, sFra
 	SAFE_MEMORY ( pParentFrame );
 
 	// setup a matrix and size variable
-	D3DXMATRIX*	pFrameMatrix = NULL;
-	DWORD		dwSize       = 0;
+	const D3DXMATRIX* pFrameMatrix = NULL;
+	SIZE_T dwSize = 0;
 
 	// get the data from the X file interface
-	if ( FAILED ( pDataObj->GetData ( NULL, &dwSize, ( PVOID* ) &pFrameMatrix ) ) )
+	if ( FAILED ( pDataObj->Lock ( &dwSize, ( LPCVOID* ) &pFrameMatrix ) ) )
 		return false;
 
-	// store the matrix in the parent frame
-	pParentFrame->matOriginal = *pFrameMatrix;
+	if ( pFrameMatrix && dwSize >= sizeof ( D3DXMATRIX ) )
+		pParentFrame->matOriginal = *pFrameMatrix;
 
+	pDataObj->Unlock ( );
 	return true;
 }
 
@@ -792,7 +789,7 @@ DARKSDK void XFILE_NEW_MakeTriangleIndicesFromFaceData ( DWORD* pdwFaceCount, DW
 	}
 }
 
-DARKSDK bool XFILE_NEW_GetVerticesAndIndices ( IDirectXFileData* pDataObject, sFrame* pFrame )
+DARKSDK bool XFILE_NEW_GetVerticesAndIndices ( ID3DXFileData* pDataObject, sFrame* pFrame )
 {
 	// extracts vertices and indices from the data object
 
@@ -801,7 +798,8 @@ DARKSDK bool XFILE_NEW_GetVerticesAndIndices ( IDirectXFileData* pDataObject, sF
 		return false;
 
 	// local variables
-	DWORD     dwSize    = 0;		// size of data
+	SIZE_T    dwSize    = 0;		// size of data
+	LPCVOID   pRaw      = NULL;
 	DWORD*    pData     = NULL;		// initial pointer to data
 	float*    pVertices = NULL;		// used for vertices
 	DWORD*	  pIndices  = NULL;		// for indices
@@ -810,11 +808,9 @@ DARKSDK bool XFILE_NEW_GetVerticesAndIndices ( IDirectXFileData* pDataObject, sF
 	int		  k         = 0;
 
 	// get the next data block
-	pDataObject->GetData ( NULL, &dwSize, ( void** ) &pData );
-
-	// ensure the data is valid
-	if ( !pData )
+	if ( FAILED ( pDataObject->Lock ( &dwSize, &pRaw ) ) || !pRaw )
 		return false;
+	pData = ( DWORD* ) pRaw;
 	
 	// get vertex count and pointer to vertices
 	g_dwVertexCount  = *( pData + 0 );				// count is at start of block
@@ -825,7 +821,10 @@ DARKSDK bool XFILE_NEW_GetVerticesAndIndices ( IDirectXFileData* pDataObject, sF
 	
 	// check memory
 	if ( !g_pVertexList )
+	{
+		pDataObject->Unlock ( );
 		return false;
+	}
 
 	// clear out vertex list
 	memset ( g_pVertexList, 0, sizeof ( sNewVertex ) * g_dwVertexCount );
@@ -847,11 +846,13 @@ DARKSDK bool XFILE_NEW_GetVerticesAndIndices ( IDirectXFileData* pDataObject, sF
 	SAFE_DELETE ( g_pIndexList );
 	XFILE_NEW_MakeTriangleIndicesFromFaceData ( &g_dwFaceCount, &g_pIndexList, &g_pFaceIndexOldRef, pIndices );
 
+	pDataObject->Unlock ( );
+
 	// finished, return back
 	return true;
 }
 
-DARKSDK bool XFILE_NEW_GetNormals ( IDirectXFileData* pSubData, sFrame* pFrame )
+DARKSDK bool XFILE_NEW_GetNormals ( ID3DXFileData* pSubData, sFrame* pFrame )
 {
 	// get normals from data if they exist
 
@@ -861,7 +862,8 @@ DARKSDK bool XFILE_NEW_GetNormals ( IDirectXFileData* pSubData, sFrame* pFrame )
 
 	// local variables
 	DWORD*				pData         = NULL;	// pointer to data
-	DWORD				dwSize        = 0;		// size of data
+	LPCVOID				pRaw          = NULL;
+	SIZE_T				dwSize        = 0;		// size of data
 	DWORD*				pIndices      = NULL;
 	float*				pNormals      = NULL;
 	int					i             = 0;		// i, j and k are for loops
@@ -875,11 +877,9 @@ DARKSDK bool XFILE_NEW_GetNormals ( IDirectXFileData* pSubData, sFrame* pFrame )
 	g_pNormalList		= NULL;
 
 	// now extract data pointer
-	pSubData->GetData ( NULL, &dwSize, ( void** ) &pData );
-
-	// check it's okay
-	if ( !pData )
+	if ( FAILED ( pSubData->Lock ( &dwSize, &pRaw ) ) || !pRaw )
 		return false;
+	pData = ( DWORD* ) pRaw;
 
 	// we may well have normals which have an index list, we need to
 	// get the list of normals and then add this in based on the
@@ -908,6 +908,7 @@ DARKSDK bool XFILE_NEW_GetNormals ( IDirectXFileData* pSubData, sFrame* pFrame )
 	SAFE_DELETE ( g_pNormalIndexList );
 	XFILE_NEW_MakeTriangleIndicesFromFaceData ( &g_dwNormalFaceCount, &g_pNormalIndexList, NULL, pIndices );
 
+	pSubData->Unlock ( );
 	return true;
 }
 
@@ -989,7 +990,7 @@ DARKSDK void XFILE_NEW_CopyNormalsToVertices ( void )
 	SAFE_DELETE_ARRAY ( g_pNormalIndexList  );
 }
 
-DARKSDK bool XFILE_NEW_GetTextureCoordinates ( IDirectXFileData* pSubData, sFrame* pFrame )
+DARKSDK bool XFILE_NEW_GetTextureCoordinates ( ID3DXFileData* pSubData, sFrame* pFrame )
 {
 	// extract texture coordinates from model
 
@@ -998,18 +999,17 @@ DARKSDK bool XFILE_NEW_GetTextureCoordinates ( IDirectXFileData* pSubData, sFram
 		return false;
 
 	// local variables
+	LPCVOID pRaw           = NULL;
 	DWORD*	pData          = NULL;	// pointer to data
-	DWORD	dwSize         = 0;		// size of data
+	SIZE_T	dwSize         = 0;		// size of data
 	int		i              = 0;		// i is for loops
 	DWORD	dwTextureCount = 0;		// number of texture coordinates
 	float*	pCoordinates   = NULL;	// pointer to coordinates
 
 	// now extract data pointer
-	pSubData->GetData ( NULL, &dwSize, ( void** ) &pData );
-
-	// check it's okay
-	if ( !pData )
+	if ( FAILED ( pSubData->Lock ( &dwSize, &pRaw ) ) || !pRaw )
 		return false;
+	pData = ( DWORD* ) pRaw;
 
 	// get access to data from pointers
 	dwTextureCount = *( pData + 0 );
@@ -1023,10 +1023,11 @@ DARKSDK bool XFILE_NEW_GetTextureCoordinates ( IDirectXFileData* pSubData, sFram
 	}
 
 	// finished
+	pSubData->Unlock ( );
 	return true;
 }
 
-DARKSDK bool XFILE_NEW_GetFVFData ( IDirectXFileData* pSubData, sFrame* pFrame )
+DARKSDK bool XFILE_NEW_GetFVFData ( ID3DXFileData* pSubData, sFrame* pFrame )
 {
 	// extract FVFDATA from model (can be second stage texture UV DATA)
 	// FOR NOW, WE EXTRACT AND TREAT AS SECOND STAGE UV DATA
@@ -1037,10 +1038,12 @@ DARKSDK bool XFILE_NEW_GetFVFData ( IDirectXFileData* pSubData, sFrame* pFrame )
 		return false;
 
 	// now extract data pointer
+	LPCVOID pRaw           = NULL;
 	DWORD*	pData          = NULL;	// pointer to data
-	DWORD	dwSize         = 0;		// size of data
-	pSubData->GetData ( NULL, &dwSize, ( void** ) &pData );
-	if ( !pData ) return false;
+	SIZE_T	dwSize         = 0;		// size of data
+	if ( FAILED ( pSubData->Lock ( &dwSize, &pRaw ) ) || !pRaw )
+		return false;
+	pData = ( DWORD* ) pRaw;
 
 	// get access to data from pointers
 	DWORD dwFVF = *( pData + 0 );
@@ -1097,10 +1100,11 @@ DARKSDK bool XFILE_NEW_GetFVFData ( IDirectXFileData* pSubData, sFrame* pFrame )
 	}
 
 	// finished
+	pSubData->Unlock ( );
 	return true;
 }
 
-DARKSDK bool XFILE_NEW_GetVertexColors ( IDirectXFileData* pSubData, sFrame* pFrame )
+DARKSDK bool XFILE_NEW_GetVertexColors ( ID3DXFileData* pSubData, sFrame* pFrame )
 {
 	// extract vertex colour from model
 
@@ -1109,13 +1113,11 @@ DARKSDK bool XFILE_NEW_GetVertexColors ( IDirectXFileData* pSubData, sFrame* pFr
 		return false;
 
 	// get size and data ptr
-	DWORD dwSize = 0;
-	DWORD* pData = NULL;
-	pSubData->GetData ( NULL, &dwSize, ( void** ) &pData );
-
-	// check it's okay
-	if ( !pData )
+	SIZE_T dwSize = 0;
+	LPCVOID pRaw = NULL;
+	if ( FAILED ( pSubData->Lock ( &dwSize, &pRaw ) ) || !pRaw )
 		return false;
+	DWORD* pData = ( DWORD* ) pRaw;
 
 	// get access to data from pointers
 	g_dwVertexColorCount = *( pData + 0 );
@@ -1127,10 +1129,11 @@ DARKSDK bool XFILE_NEW_GetVertexColors ( IDirectXFileData* pSubData, sFrame* pFr
 	memcpy ( g_pVertexColorList, pVColor, g_dwVertexColorCount*sizeof(sVertexColor) );
 
 	// finished
+	pSubData->Unlock ( );
 	return true;
 }
 
-DARKSDK bool XFILE_NEW_GetMaterialName ( IDirectXFileData* pSubData, sNewMaterial* pMaterial )
+DARKSDK bool XFILE_NEW_GetMaterialName ( ID3DXFileData* pSubData, sNewMaterial* pMaterial )
 {
 	// see if we have a name for the material
 
@@ -1138,152 +1141,121 @@ DARKSDK bool XFILE_NEW_GetMaterialName ( IDirectXFileData* pSubData, sNewMateria
 	if ( !pSubData || !pMaterial )
 		return false;
 
-	// local variables
-	IDirectXFileObject*	pSubObjectTexture = NULL;	// object interface
-	IDirectXFileData*	pSubDataTexture   = NULL;	// object data
-	const GUID*			guidTypeTexture   = NULL;	// identifier
-	char*				szNameTexture     = NULL;	// name
-
-	// get sub object
-	if ( SUCCEEDED ( pSubData->GetNextObject ( &pSubObjectTexture ) ) )
+	SIZE_T nChildren = 0;
+	if ( SUCCEEDED ( pSubData->GetChildren ( &nChildren ) ) && nChildren > 0 )
 	{
-		// determine object type
-		if ( SUCCEEDED ( pSubObjectTexture->QueryInterface ( DBIID_IDirectXFileData, ( void** ) &pSubDataTexture ) ) )
+		ID3DXFileData* pSubDataTexture = NULL;
+		if ( SUCCEEDED ( pSubData->GetChild ( 0, &pSubDataTexture ) ) && pSubDataTexture )
 		{
-			// get guid and name
+			GUID  guidTypeTexture = {};
+			char* szNameTexture   = NULL;
 			if ( !XFILE_GetTemplateInfo ( pSubDataTexture, &guidTypeTexture, &szNameTexture ) )
-				return false;
-
-			// see if we have a texture filename
-			if ( *guidTypeTexture == TID_D3DRMTextureFilename )
 			{
-				// locals
-				DWORD*	pData  = NULL;	// data
-				DWORD   dwSize = 0;		// size
-				char*   szName = NULL;	// name
-
-				// get the data
-				pSubDataTexture->GetData ( NULL, &dwSize, ( void** ) &pData );
-
-				// store pointer to name
-				szName = ( char* ) *( pData + 0 );
-
-				// allocate memory to hold name
-				// LEEFIX : 301003 - need extra byte for null termionator :)
-				pMaterial->szFilename = new char [ (strlen ( szName ) * sizeof ( char ))+1 ];
-
-				if ( !pMaterial->szFilename )
-					return false;
-
-				// finally copy data
-				strcpy ( pMaterial->szFilename, szName );
+				SAFE_RELEASE ( pSubDataTexture );
+				return false;
 			}
 
-			// MIKE - 311003
+			if ( guidTypeTexture == TID_D3DRMTextureFilename )
+			{
+				LPCVOID pRaw   = NULL;
+				SIZE_T  dwSize = 0;
+				if ( SUCCEEDED ( pSubDataTexture->Lock ( &dwSize, &pRaw ) ) && pRaw )
+				{
+					// ID3DXFile stores TextureFilename's string inline as char[] bytes
+					// (unlike legacy IDirectXFile which stored a char* pointer). Handle both safely.
+					const char* szName = NULL;
+					if ( dwSize == sizeof ( const char* ) )
+					{
+						const char* pBytes = reinterpret_cast<const char*>( pRaw );
+						if ( pBytes[dwSize - 1] == '\0' && pBytes[0] >= 32 && pBytes[0] < 127 )
+							szName = pBytes;
+						else
+							szName = *reinterpret_cast<const char* const*>( pRaw );
+					}
+					else
+					{
+						szName = reinterpret_cast<const char*>( pRaw );
+					}
+					if ( szName && dwSize > 0 )
+					{
+						const SIZE_T maxLen = ( szName == reinterpret_cast<const char*>( pRaw ) )
+							? strnlen ( szName, dwSize )
+							: strlen ( szName );
+						pMaterial->szFilename = new char [ maxLen + 1 ];
+						if ( pMaterial->szFilename )
+						{
+							memcpy ( pMaterial->szFilename, szName, maxLen );
+							pMaterial->szFilename [ maxLen ] = '\0';
+						}
+					}
+					pSubDataTexture->Unlock ( );
+				}
+			}
+
 			SAFE_DELETE_ARRAY ( szNameTexture );
 			SAFE_RELEASE ( pSubDataTexture );
 		}
-
-		SAFE_RELEASE ( pSubObjectTexture );
 	}
 
 	return true;
 }
 
-DARKSDK bool XFILE_NEW_GetMaterialData ( IDirectXFileData* pSubDataMaterial )
+DARKSDK bool XFILE_NEW_GetMaterialData ( ID3DXFileData* pSubDataMaterial )
 {
-	// locals
-	DWORD*			pData    = NULL;	// pointer to data
-	DWORD			dwSize   = 0;		// size of data
-	sNewMaterial	material;			// to store material information
+	LPCVOID      pRaw   = NULL;
+	SIZE_T       dwSize = 0;
+	sNewMaterial material;
 
 	memset ( &material, 0, sizeof ( material ) );
 
-	// extract data pointer
-	pSubDataMaterial->GetData ( NULL, &dwSize, ( void** ) &pData );
+	if ( FAILED ( pSubDataMaterial->Lock ( &dwSize, &pRaw ) ) || !pRaw )
+		return false;
 
-	// get pointer to data
-	sNewMaterial* pPointer = ( sNewMaterial* ) ( pData + 0 );
-
-	// copy material data
-	memcpy ( &material, pPointer, sizeof ( sNewMaterial ) );
+	const SIZE_T copySize = ( dwSize < sizeof ( sNewMaterial ) ) ? dwSize : sizeof ( sNewMaterial );
+	memcpy ( &material, pRaw, copySize );
+	pSubDataMaterial->Unlock ( );
 
 	material.szFilename = NULL;
 
-	// look for a name
 	XFILE_NEW_GetMaterialName ( pSubDataMaterial, &material );
 
-	// send data to back of list
 	g_NewMaterialList.push_back ( material );
-
-	// all done
 	return true;
 }
 
-DARKSDK bool XFILE_NEW_GetOptionalMaterialData ( IDirectXFileData* pSubData )
+DARKSDK bool XFILE_NEW_GetOptionalMaterialData ( ID3DXFileData* pSubData )
 {
-	// search for material data
-
 	if ( !pSubData )
 		return false;
 
-	// local variables
-	IDirectXFileObject*	pSubObjectMaterial = NULL;		// object interface
-	IDirectXFileData*	pSubDataMaterial   = NULL;		// data interface
-	const GUID*			guidTypeMaterial   = NULL;		// identifier
-	char*				szNameMaterial     = NULL;		// name
-	bool				bSearch            = true;		// search flag
+	SIZE_T nChildren = 0;
+	if ( FAILED ( pSubData->GetChildren ( &nChildren ) ) )
+		return true;
 
-	// loop round looking for material data
-	while ( bSearch )
+	for ( SIZE_T iChild = 0; iChild < nChildren; iChild++ )
 	{
-		// get the sub object
-		if ( SUCCEEDED ( pSubData->GetNextObject ( &pSubObjectMaterial ) ) )
+		ID3DXFileData* pSubDataMaterial = NULL;
+		if ( FAILED ( pSubData->GetChild ( iChild, &pSubDataMaterial ) ) || !pSubDataMaterial )
+			continue;
+
+		GUID  guidTypeMaterial = {};
+		char* szNameMaterial   = NULL;
+		if ( XFILE_GetTemplateInfo ( pSubDataMaterial, &guidTypeMaterial, &szNameMaterial ) )
 		{
-			// determine if data obj or reference
-			pSubDataMaterial = NULL;
-			if ( FAILED ( pSubObjectMaterial->QueryInterface ( DBIID_IDirectXFileData, ( void** ) &pSubDataMaterial ) ) )
+			if ( guidTypeMaterial == TID_D3DRMMaterial )
 			{
-				IDirectXFileDataReference* pSubDataRef = NULL;
-				if ( SUCCEEDED ( pSubObjectMaterial->QueryInterface ( DBIID_IDirectXFileDataReference, ( void** ) &pSubDataRef ) ) )
-				{
-					pSubDataRef->Resolve ( &pSubDataMaterial ); 
-					SAFE_RELEASE ( pSubDataRef ); 
-				}
+				XFILE_NEW_GetMaterialData ( pSubDataMaterial );
 			}
-
-			// if valid data
-			if ( pSubDataMaterial )
-			{
-				// get information about the type
-				if ( XFILE_GetTemplateInfo ( pSubDataMaterial, &guidTypeMaterial, &szNameMaterial ) )
-				{
-					// do we have a material
-					if ( *guidTypeMaterial == TID_D3DRMMaterial )
-					{
-						XFILE_NEW_GetMaterialData ( pSubDataMaterial );
-					}
-
-					// MIKE - 311003
-					SAFE_DELETE_ARRAY ( szNameMaterial );
-				}
-
-				SAFE_RELEASE ( pSubDataMaterial );
-			}
-			else
-				bSearch = false;
-
-			SAFE_RELEASE ( pSubObjectMaterial );
+			SAFE_DELETE_ARRAY ( szNameMaterial );
 		}
-		else
-			bSearch = false;
+
+		SAFE_RELEASE ( pSubDataMaterial );
 	}
 
-	// all done
 	return true;
 }
 
-DARKSDK bool XFILE_NEW_GetMeshMaterialList ( IDirectXFileData* pSubData, sFrame* pFrame )
+DARKSDK bool XFILE_NEW_GetMeshMaterialList ( ID3DXFileData* pSubData, sFrame* pFrame )
 {
 	// 111005
 
@@ -1292,14 +1264,15 @@ DARKSDK bool XFILE_NEW_GetMeshMaterialList ( IDirectXFileData* pSubData, sFrame*
 	if ( !pSubData || !pFrame )
 		return false;
 
-	// local variables
+	LPCVOID pRaw     = NULL;
 	DWORD*	pData    = NULL;	// pointer to data
-	DWORD	dwSize   = 0;		// size of data
+	SIZE_T	dwSize   = 0;		// size of data
 	DWORD*  pIndices = NULL;	// pointer to index data
 	int		i        = 0;		// used for loops
 
-	// now extract data pointer
-	pSubData->GetData ( NULL, &dwSize, ( void** ) &pData );
+	if ( FAILED ( pSubData->Lock ( &dwSize, &pRaw ) ) || !pRaw )
+		return false;
+	pData = ( DWORD* ) pRaw;
 
 	// store properties
 	g_dwMaterialCount          = *( pData + 0 );							// number of materials
@@ -1309,7 +1282,10 @@ DARKSDK bool XFILE_NEW_GetMeshMaterialList ( IDirectXFileData* pSubData, sFrame*
 
 	// check newly allocated memory
 	if ( !g_pMaterialList )
+	{
+		pSubData->Unlock ( );
 		return false;
+	}
 
 	// copy material list indices
 	for ( i = 0; i < ( int ) g_dwMaterialListIndexCount; i++ )
@@ -1317,6 +1293,8 @@ DARKSDK bool XFILE_NEW_GetMeshMaterialList ( IDirectXFileData* pSubData, sFrame*
 		g_pMaterialList [ i ] = *pIndices;
 		pIndices++;
 	}
+
+	pSubData->Unlock ( );
 
 	// lee - 171203 - update material list if face data expanded (due to quads and other non-tri faces)
 	#ifndef DARKSDK_COMPILE
@@ -1379,171 +1357,128 @@ DARKSDK bool XFILE_NEW_GetMeshMaterialList ( IDirectXFileData* pSubData, sFrame*
 	return true;
 }
 
-DARKSDK bool XFILE_NEW_GetSkinMeshHeader ( IDirectXFileData* pSubData, sFrame* pFrame )
+DARKSDK bool XFILE_NEW_GetSkinMeshHeader ( ID3DXFileData* pSubData, sFrame* pFrame )
 {
-	// get the skin mesh header data
-
 	if ( !pSubData || !pFrame )
 		return false;
 
-	// local variables
-	WORD*	pData    = NULL;	// pointer to data
-	DWORD	dwSize   = 0;		// size of data
+	LPCVOID pRaw   = NULL;
+	SIZE_T  dwSize = 0;
+	if ( FAILED ( pSubData->Lock ( &dwSize, &pRaw ) ) || !pRaw )
+		return false;
 
-	// get pointer to data and size
-	pSubData->GetData ( NULL, &dwSize, ( void** ) &pData );
-
-	// MIKE - 141003 - this is where we can get a problem, need to cast to
-	//               - WORD or DWORD dependant on data size
 	if ( dwSize == 12 )
 	{
-		DWORD*	pData  = NULL;
-		DWORD	dwSize = 0;
-
-		pSubData->GetData ( NULL, &dwSize, ( void** ) &pData );
-
+		const DWORD* pData = ( const DWORD* ) pRaw;
 		g_dMaxSkinWeightsPerVertex = (WORD) *( pData + 0 );
 		g_dMaxSkinWeightsPerFace   = (WORD) *( pData + 1 );
 		g_dwBones                  = *( pData + 2 );
 	}
-	else
+	else if ( dwSize >= 6 )
 	{
-		WORD* pData  = NULL;
-		DWORD dwSize = 0;
-
-		pSubData->GetData ( NULL, &dwSize, ( void** ) &pData );
-
+		const WORD* pData = ( const WORD* ) pRaw;
 		g_dMaxSkinWeightsPerVertex = *( pData + 0 );
 		g_dMaxSkinWeightsPerFace   = *( pData + 1 );
 		g_dwBones                  = *( pData + 2 );
 	}
 
-	// finished
+	pSubData->Unlock ( );
 	return true;
 }
 
-DARKSDK bool XFILE_NEW_GetSkinWeights ( IDirectXFileData* pSubData, sFrame* pFrame )
+DARKSDK bool XFILE_NEW_GetSkinWeights ( ID3DXFileData* pSubData, sFrame* pFrame )
 {
-	// get information on the bone, the structure contains
-	//		
-	//		name
-	//		number of weights
-	//		an array of indices [ number of weights ]
-	//		an array of weights [ number of weights ]
-	//		transform matrix
-
-	// check parameters
 	if ( !pSubData || !pFrame )
 		return false;
 
-	// local variables
-	DWORD*		pData        = NULL;	// pointer to data
-	DWORD		dwSize       = 0;		// size of data
-	int			i			 = 0;		// used for temp loops
-	char*       szName       = NULL;	// name of the bone
-	DWORD*		pIndices     = NULL;	// indices into vertices
-	float*		pWeights     = NULL;	// weights
-	sNewBones	bone;					// bone structure to be filled in
+	LPCVOID      pRaw     = NULL;
+	SIZE_T       dwSize   = 0;
+	int          i        = 0;
+	const DWORD* pIndices = NULL;
+	const float* pWeights = NULL;
+	sNewBones    bone;
 
-	// now extract data pointer
-	pSubData->GetData ( NULL, &dwSize, ( void** ) &pData );
-
-	// check data is valid
-	if ( !pData )
+	if ( FAILED ( pSubData->Lock ( &dwSize, &pRaw ) ) || !pRaw || dwSize < 1 + sizeof ( DWORD ) + sizeof ( D3DXMATRIX ) )
 		return false;
 
-	// clear out bone structure
 	memset ( &bone, 0, sizeof ( sNewBones ) );
 
-	// get pointer to name
-	szName = ( char* ) *( pData + 0 );
-
-	// allocate new memory to hold name
-	bone.szName = new char [ strlen ( szName ) * sizeof ( char ) + 1 ];
-
-	// check memory
-	if ( !bone.szName )
+	// ID3DXFile stores SkinWeights.transformNodeName inline as a NUL-terminated string,
+	// followed immediately by DWORD nWeights, DWORD[nWeights], float[nWeights], D3DXMATRIX.
+	const char* szName = reinterpret_cast<const char*>( pRaw );
+	const SIZE_T nameLen = strnlen ( szName, dwSize );
+	if ( nameLen + 1 + sizeof ( DWORD ) > dwSize )
+	{
+		pSubData->Unlock ( );
 		return false;
+	}
+	bone.szName = new char [ nameLen + 1 ];
+	if ( !bone.szName )
+	{
+		pSubData->Unlock ( );
+		return false;
+	}
+	memcpy ( bone.szName, szName, nameLen );
+	bone.szName [ nameLen ] = '\0';
 
-	// copy name across to bone structure
-	strcpy ( bone.szName, szName );
+	const BYTE* pAfterName = reinterpret_cast<const BYTE*>( pRaw ) + nameLen + 1;
+	const SIZE_T rem = dwSize - ( nameLen + 1 );
+	const DWORD* pData = reinterpret_cast<const DWORD*>( pAfterName );
 
-	// store number of weights
-	bone.dwNumWeights = *( pData + 1 );
-	
-	// see if we have any weights
+	bone.dwNumWeights = *( pData + 0 );
+	const SIZE_T needed = sizeof ( DWORD ) + ( SIZE_T ) bone.dwNumWeights * ( sizeof ( DWORD ) + sizeof ( float ) ) + sizeof ( D3DXMATRIX );
+	if ( needed > rem )
+	{
+		SAFE_DELETE_ARRAY ( bone.szName );
+		pSubData->Unlock ( );
+		return false;
+	}
+
 	if ( bone.dwNumWeights )
 	{
-		// allocate index and weight arrays
 		bone.pIndices  = new DWORD [ bone.dwNumWeights ];
 		bone.pfWeights = new float [ bone.dwNumWeights ];
-
-		// ensure memory is valid
 		if ( !bone.pIndices || !bone.pfWeights )
+		{
+			SAFE_DELETE_ARRAY ( bone.pIndices );
+			SAFE_DELETE_ARRAY ( bone.pfWeights );
+			SAFE_DELETE_ARRAY ( bone.szName );
+			pSubData->Unlock ( );
 			return false;
-
-		// store pointer to indices and weights
-		pIndices = ( pData + 2 );
-		pWeights = ( float* ) ( pData + 2 + bone.dwNumWeights );
-
-		// copy bone indices across
-		for ( i = 0; i < (int)bone.dwNumWeights; i++ )
-		{
-			bone.pIndices [ i ] = *pIndices;
-			pIndices++;
 		}
 
-		// and now copy weights across
+		pIndices = ( pData + 1 );
+		pWeights = reinterpret_cast<const float*>( pData + 1 + bone.dwNumWeights );
 		for ( i = 0; i < (int)bone.dwNumWeights; i++ )
-		{
-			bone.pfWeights [ i ] = *pWeights;
-			pWeights++;
-		}
-
-		// copy matrix
-		memcpy ( &bone.matrix, ( D3DXMATRIX* ) ( pData + 2 + ( bone.dwNumWeights * 2 ) ), sizeof ( D3DXMATRIX ) );
+			bone.pIndices [ i ] = pIndices [ i ];
+		for ( i = 0; i < (int)bone.dwNumWeights; i++ )
+			bone.pfWeights [ i ] = pWeights [ i ];
+		memcpy ( &bone.matrix, pData + 1 + ( bone.dwNumWeights * 2 ), sizeof ( D3DXMATRIX ) );
 	}
 	else
 	{
-		// if we have no weights matrix is directly after number of weights so + 2
-		memcpy ( &bone.matrix, ( D3DXMATRIX* ) ( pData + 2 ), sizeof ( D3DXMATRIX ) );
+		memcpy ( &bone.matrix, pData + 1, sizeof ( D3DXMATRIX ) );
 	}
-	
-	// send bone to back of list
+
+	pSubData->Unlock ( );
 	g_BoneList.push_back ( bone );
-	
-	// all done
 	return true;
 }
 
-DARKSDK bool XFILE_NEW_GetDeclData ( IDirectXFileData* pSubData, sFrame* pFrame )
+DARKSDK bool XFILE_NEW_GetDeclData ( ID3DXFileData* pSubData, sFrame* pFrame )
 {
-	// DWORD nElements;
-	// array VertexElement Elements[nElements];
-	// DWORD nDWords;
-	// array DWORD data[nDWords];
-	//
-	// VertexElement
-	// {
-	//  DWORD Type;
-	//  DWORD Method;
-	//  DWORD Usage;
-	//  DWORD UsageIndex;
-	// }
 	#define MAX_FVF_DECL_SIZE 65
 	D3DVERTEXELEMENT9 pVertexDecl [ MAX_FVF_DECL_SIZE ];
 
-	// check parameters
 	if ( !pSubData || !pFrame )
 		return false;
 
-	// now extract data pointer
-	DWORD*		pData        = NULL;	// pointer to data
-	DWORD		dwSize       = 0;		// size of data
-	pSubData->GetData ( NULL, &dwSize, ( void** ) &pData );
-
-	// check data is valid
-	if ( !pData ) return false;
+	LPCVOID pRaw   = NULL;
+	DWORD*	pData  = NULL;
+	SIZE_T	dwSize = 0;
+	if ( FAILED ( pSubData->Lock ( &dwSize, &pRaw ) ) || !pRaw )
+		return false;
+	pData = ( DWORD* ) pRaw;
 
 	// element count
 	DWORD dwVertexDeclCount			= *( pData++ );
@@ -1626,7 +1561,8 @@ DARKSDK bool XFILE_NEW_GetDeclData ( IDirectXFileData* pSubData, sFrame* pFrame 
 	}
 
 	// free usages
-	SAFE_DELETE ( pVertexDeclData );
+	SAFE_DELETE_ARRAY ( pVertexDeclData );
+	pSubData->Unlock ( );
 
 	// all done
 	return true;
@@ -1958,7 +1894,7 @@ DARKSDK bool XFILE_NEW_SetupTextures ( sMesh* pMesh )
 	return true;
 }
 
-DARKSDK bool XFILE_GetMeshData ( IDirectXFileData* pDataObj, sFrame* pParentFrame )
+DARKSDK bool XFILE_GetMeshData ( ID3DXFileData* pDataObj, sFrame* pParentFrame )
 {
 	// gets the mesh data from the X file and places it into the frame structure
 
@@ -2000,70 +1936,43 @@ DARKSDK bool XFILE_GetMeshData ( IDirectXFileData* pDataObj, sFrame* pParentFram
 
 	XFILE_NEW_GetVerticesAndIndices ( pDataObj, pParentFrame );
 
-	bool				bSearch     = true;			// search flag
-	IDirectXFileData*	pDataObject = pDataObj;		// data
-	IDirectXFileObject*	pSubObject  = NULL;			// interface to object
-	IDirectXFileData*	pSubData    = NULL;			// data pointer
-	const GUID*			guidType    = NULL;			// type of data
-	char*				szName	    = NULL;			// name
-
-	while ( bSearch )
+	SIZE_T nChildren = 0;
+	if ( SUCCEEDED ( pDataObj->GetChildren ( &nChildren ) ) )
 	{
-		// see if a sub object exists
-		if ( SUCCEEDED ( pDataObject->GetNextObject ( &pSubObject ) ) )
+		for ( SIZE_T iChild = 0; iChild < nChildren; iChild++ )
 		{
-			// attempt to access the data
-			if ( SUCCEEDED ( pSubObject->QueryInterface ( DBIID_IDirectXFileData, ( void** ) &pSubData ) ) )
+			ID3DXFileData* pSubData = NULL;
+			if ( FAILED ( pDataObj->GetChild ( iChild, &pSubData ) ) || !pSubData )
+				continue;
+
+			GUID  guidType = {};
+			char* szName   = NULL;
+			if ( !XFILE_GetTemplateInfo ( pSubData, &guidType, &szName ) )
 			{
-				// find out the template we're dealing with
-				if ( !XFILE_GetTemplateInfo ( pSubData, &guidType, &szName ) )
-					return false;
-
-				// normals
-				if ( *guidType == TID_D3DRMMeshNormals )
-					XFILE_NEW_GetNormals ( pSubData, pParentFrame );
-				
-				// texture coordinates
-				if ( *guidType == TID_D3DRMMeshTextureCoords )
-					XFILE_NEW_GetTextureCoordinates ( pSubData, pParentFrame );
-
-				// texture coordinates SECOND UV LAYER (FVFDATA)
-				if ( *guidType == DXFILEOBJ_FVFData )
-					XFILE_NEW_GetFVFData ( pSubData, pParentFrame );
-				
-				// vertex colours
-				if ( *guidType == TID_D3DRMMeshVertexColors )
-					XFILE_NEW_GetVertexColors ( pSubData, pParentFrame );
-
-				// material list
-				if ( *guidType == TID_D3DRMMeshMaterialList )
-					XFILE_NEW_GetMeshMaterialList ( pSubData, pParentFrame );
-
-				// skin mesh header
-				if ( *guidType == DXFILEOBJ_XSkinMeshHeader )
-					XFILE_NEW_GetSkinMeshHeader ( pSubData, pParentFrame );
-
-				// bones and weights
-				if ( *guidType == DXFILEOBJ_SkinWeights )
-					XFILE_NEW_GetSkinWeights ( pSubData, pParentFrame );
-
-				// new U70 - 040908
-				// DeclData - vertex declaration and data (replaces FVF mode)
-				// can contain any of the above vertex information 
-				if ( *guidType == DXFILEOBJ_DeclData  )
-					XFILE_NEW_GetDeclData ( pSubData, pParentFrame );
-
-				// MIKE - 311003
-				SAFE_DELETE_ARRAY ( szName );
 				SAFE_RELEASE ( pSubData );
+				return false;
 			}
-			else
-				bSearch = false;
 
-			SAFE_RELEASE ( pSubObject );
+			if ( guidType == TID_D3DRMMeshNormals )
+				XFILE_NEW_GetNormals ( pSubData, pParentFrame );
+			if ( guidType == TID_D3DRMMeshTextureCoords )
+				XFILE_NEW_GetTextureCoordinates ( pSubData, pParentFrame );
+			if ( guidType == DXFILEOBJ_FVFData )
+				XFILE_NEW_GetFVFData ( pSubData, pParentFrame );
+			if ( guidType == TID_D3DRMMeshVertexColors )
+				XFILE_NEW_GetVertexColors ( pSubData, pParentFrame );
+			if ( guidType == TID_D3DRMMeshMaterialList )
+				XFILE_NEW_GetMeshMaterialList ( pSubData, pParentFrame );
+			if ( guidType == DXFILEOBJ_XSkinMeshHeader )
+				XFILE_NEW_GetSkinMeshHeader ( pSubData, pParentFrame );
+			if ( guidType == DXFILEOBJ_SkinWeights )
+				XFILE_NEW_GetSkinWeights ( pSubData, pParentFrame );
+			if ( guidType == DXFILEOBJ_DeclData )
+				XFILE_NEW_GetDeclData ( pSubData, pParentFrame );
+
+			SAFE_DELETE_ARRAY ( szName );
+			SAFE_RELEASE ( pSubData );
 		}
-		else
-			bSearch = false;
 	}
 
 	// when all data gathered, copy normals to vertices ( can be more normals! )
@@ -2344,7 +2253,7 @@ DARKSDK bool XFILE_SetupMatrixAnimation ( PBYTE* pDataPtr, sAnimation* pAnim, sA
 	return true;
 }
 
-DARKSDK bool XFILE_GetAnimationData ( IDirectXFileData* pDataObj, sAnimation* pAnim, sAnimationSet* pParentAnim )
+DARKSDK bool XFILE_GetAnimationData ( ID3DXFileData* pDataObj, sAnimation* pAnim, sAnimationSet* pParentAnim )
 {
 	// get the animation data from the file and move it into the DBO format
 	
@@ -2354,78 +2263,53 @@ DARKSDK bool XFILE_GetAnimationData ( IDirectXFileData* pDataObj, sAnimation* pA
 	SAFE_MEMORY ( pParentAnim );
 
 	// local variables
-	PBYTE* pDataPtr  = NULL;	// data pointer from file
-	DWORD  dwSize    = 0;		// size of data
-	DWORD  dwKeyType = 0;		// type of animation
-	DWORD  dwNumKeys = 0;		// number of animation keys
+	LPCVOID pRaw      = NULL;
+	PBYTE*  pDataPtr  = NULL;	// data pointer from file
+	SIZE_T  dwSize    = 0;		// size of data
+	DWORD   dwKeyType = 0;		// type of animation
+	DWORD   dwNumKeys = 0;		// number of animation keys
 
 	// load in this animation's key data
-	if ( FAILED ( pDataObj->GetData ( NULL, &dwSize, ( PVOID* ) &pDataPtr ) ) )
+	if ( FAILED ( pDataObj->Lock ( &dwSize, &pRaw ) ) || !pRaw )
 		return false;
+	pDataPtr = ( PBYTE* ) pRaw;
 
 	// get the key type and number of keys in the animation
 	dwKeyType = ( ( DWORD* ) pDataPtr ) [ 0 ];
 	dwNumKeys = ( ( DWORD* ) pDataPtr ) [ 1 ];
 
+	bool bOk = true;
 	// check the type of animation and call the appropriate function
 	switch ( dwKeyType )
 	{
 		case 0:
-		{
-			// rotation
-			if ( !XFILE_SetupRotationAnimation ( pDataPtr, pAnim, pParentAnim, dwNumKeys ) )
-				return false;
-		}
-		break;
-
+			bOk = XFILE_SetupRotationAnimation ( pDataPtr, pAnim, pParentAnim, dwNumKeys );
+			break;
 		case 1:
-		{
-			// scaling
-			if ( !XFILE_SetupScalingAnimation ( pDataPtr, pAnim, pParentAnim, dwNumKeys ) )
-				return false;
-		}
-		break;
-
+			bOk = XFILE_SetupScalingAnimation ( pDataPtr, pAnim, pParentAnim, dwNumKeys );
+			break;
 		case 2:
-		{
-			// position
-			if ( !XFILE_SetupPositionAnimation ( pDataPtr, pAnim, pParentAnim, dwNumKeys ) )
-				return false;
-		}
-		break;
-
+			bOk = XFILE_SetupPositionAnimation ( pDataPtr, pAnim, pParentAnim, dwNumKeys );
+			break;
 		case 4:
-		{
-			// matrix keys
-			if ( !XFILE_SetupMatrixAnimation ( pDataPtr, pAnim, pParentAnim, dwNumKeys ) )
-				return false;
-		}
-		break;
-
+			bOk = XFILE_SetupMatrixAnimation ( pDataPtr, pAnim, pParentAnim, dwNumKeys );
+			break;
 		default:
 			break;
 	}
 
-	return true;
+	pDataObj->Unlock ( );
+	return bOk;
 }
 
-DARKSDK bool ParseXFileData ( IDirectXFileData* pDataObj, sFrame* pParentFrame, LPCSTR szTexturePath, sAnimationSet* pParentAnim, sAnimation* pCurrentAnim, bool bAnim )
+DARKSDK bool ParseXFileData ( ID3DXFileData* pDataObj, sFrame* pParentFrame, LPCSTR szTexturePath, sAnimationSet* pParentAnim, sAnimation* pCurrentAnim, bool bAnim )
 {
-	// parse the X file data, this is a fairly complex function that runs through all
-	// of the data in an X file
-
-	// check some of the parameters, we don't need to check the anim ones as they
-	// don't need to be valid at the moment
 	SAFE_MEMORY ( pDataObj );
 	SAFE_MEMORY ( pParentFrame );
 	SAFE_MEMORY ( szTexturePath );
 	
-	IDirectXFileObject*			pSubObj     = NULL;
-	IDirectXFileData*			pSubData    = NULL;
-	IDirectXFileDataReference*	pDataRef    = NULL;
-	const GUID*					guidType    = NULL;
+	GUID						guidType    = {};
 	char*						szName      = NULL;
-	DWORD						dwSize      = 0;
 	sFrame*						pSubFrame   = NULL;
 	sFrame*						pFrame      = NULL;
 	sAnimationSet*				pSubAnimSet = NULL;
@@ -2433,72 +2317,55 @@ DARKSDK bool ParseXFileData ( IDirectXFileData* pDataObj, sFrame* pParentFrame, 
 	sAnimation*					pAnim       = NULL;
 	sAnimationSet*				pAnimSet    = NULL;
 
-	// get the template info for the X file object
 	if ( !XFILE_GetTemplateInfo ( pDataObj, &guidType, &szName ) )
 		return false;
 
-	// set sub frame
-	pSubFrame = pParentFrame;
-
-	// set sub frame parent
+	pSubFrame   = pParentFrame;
 	pSubAnimSet = pParentAnim;
 	pSubAnim    = pCurrentAnim;
 
-	// process the templates
-
-	// section for non animation
 	if ( !bAnim )
 	{
-		if ( *guidType == TID_D3DRMFrame )
+		if ( guidType == TID_D3DRMFrame )
 		{
-			// create a frame
 			if ( !XFILE_CreateFrame ( &pFrame, pParentFrame, &pSubFrame, szName ) )
+			{
+				SAFE_DELETE_ARRAY ( szName );
 				return false;
+			}
 		}
 		
-		if ( *guidType == TID_D3DRMFrameTransformMatrix )
+		if ( guidType == TID_D3DRMFrameTransformMatrix )
 		{
-			// get the frame transformation matrix
 			XFILE_CreateTransformationMatrix ( pDataObj, pParentFrame );
 		}
 
-		// mesh
-		if ( *guidType == TID_D3DRMMesh )
+		if ( guidType == TID_D3DRMMesh )
 		{
-//			if getting to the data is needed, this may help...
-//			DWORD dwSize = 0;
-//			LPSTR pDataPtr = NULL;
-//			pDataObj->GetData ( NULL, &dwSize, (void**)&pDataPtr );
-//			DWORD* pRawData = (DWORD*)pDataPtr;
-//			DWORD dwRawVerts = *(pRawData+0);
-
-			// leefix - 100303 - if mesh exists in current frame, must create new sibling frame to hold new mesh
 			if ( pParentFrame->pMesh )
 			{
-				// create a new frame for extra meshes
-				if ( !XFILE_CreateFrame ( &pFrame, pParentFrame, &pSubFrame, szName ) )
+				if ( !XFILE_CreateFrame ( &pFrame, pParentFrame, &pSubFrame, szName ) ||
+				     !XFILE_GetMeshData ( pDataObj, pFrame ) )
+				{
+					SAFE_DELETE_ARRAY ( szName );
 					return false;
-
-				// create new mesh in new sibling frame
-				if ( !XFILE_GetMeshData ( pDataObj, pFrame ) )
-					return false;
+				}
 			}
 			else
 			{
-                // apply the mesh name to the frame if the frame hasn't yet got a name
-                if (pParentFrame->szName[0] == 0 && szName[0] != 0)
-                    strcpy ( pParentFrame->szName, szName );
+				if ( pParentFrame->szName[0] == 0 && szName[0] != 0 )
+					strcpy ( pParentFrame->szName, szName );
 
-                // create new mesh in frame
 				if ( !XFILE_GetMeshData ( pDataObj, pParentFrame ) )
+				{
+					SAFE_DELETE_ARRAY ( szName );
 					return false;
+				}
 			}
 		}
 
-		// skip animation sets and animations
-		if ( *guidType == TID_D3DRMAnimationSet || *guidType == TID_D3DRMAnimation || *guidType == TID_D3DRMAnimationKey )
+		if ( guidType == TID_D3DRMAnimationSet || guidType == TID_D3DRMAnimation || guidType == TID_D3DRMAnimationKey )
 		{
-			// take no further action if animation token
 			SAFE_DELETE_ARRAY ( szName );
 			return true;
 		}
@@ -2506,89 +2373,72 @@ DARKSDK bool ParseXFileData ( IDirectXFileData* pDataObj, sFrame* pParentFrame, 
 
 	if ( bAnim )
 	{
-		// process an animation set
-		if ( *guidType == TID_D3DRMAnimationSet )
+		if ( guidType == TID_D3DRMAnimationSet )
 		{
 			if ( !XFILE_CreateAnimationSet ( &pAnimSet, &pSubAnimSet, szName ) )
+			{
+				SAFE_DELETE_ARRAY ( szName );
 				return false;
+			}
 		}
 
-		// create an animation
-		if ( *guidType == TID_D3DRMAnimation && pParentAnim != NULL ) 
+		if ( guidType == TID_D3DRMAnimation && pParentAnim != NULL ) 
 		{
 			if ( !XFILE_CreateAnimation ( &pAnim, &pSubAnim, pParentAnim, szName ) )
+			{
+				SAFE_DELETE_ARRAY ( szName );
 				return false;
+			}
 		}
 
-		// process an animation key
-		if ( *guidType == TID_D3DRMAnimationKey && pCurrentAnim != NULL )
+		if ( guidType == TID_D3DRMAnimationKey && pCurrentAnim != NULL )
 		{
-			// get the animation data from the key
 			if ( !XFILE_GetAnimationData ( pDataObj, pCurrentAnim, pParentAnim ) )
+			{
+				SAFE_DELETE_ARRAY ( szName );
 				return false;
+			}
 		}
 
-		// process an animation options
-		if ( *guidType == TID_D3DRMAnimationOptions && pCurrentAnim != NULL )
+		if ( guidType == TID_D3DRMAnimationOptions && pCurrentAnim != NULL )
 		{
-			// get the animation options - open/closed and spline/linear
-			DWORD dwSize = 0;
-			PBYTE* pDataPtr  = NULL;	// data pointer from file
-			if ( FAILED ( pDataObj->GetData ( NULL, &dwSize, ( PVOID* ) &pDataPtr ) ) )
+			SIZE_T dwSize = 0;
+			LPCVOID pRaw = NULL;
+			if ( FAILED ( pDataObj->Lock ( &dwSize, &pRaw ) ) || !pRaw )
+			{
+				SAFE_DELETE_ARRAY ( szName );
 				return false;
-
-			// get animation options data
-			DWORD dwOpenClosed			= ( ( DWORD* ) pDataPtr ) [ 0 ];
-			DWORD dwPositionQuality		= ( ( DWORD* ) pDataPtr ) [ 1 ];
-
-			// switch animation flags based on options
-			if ( dwPositionQuality==1 )
-				pCurrentAnim->bLinear = TRUE;
-			else
-				pCurrentAnim->bLinear = FALSE;
+			}
+			DWORD dwPositionQuality = ( ( const DWORD* ) pRaw ) [ 1 ];
+			pDataObj->Unlock ( );
+			pCurrentAnim->bLinear = ( dwPositionQuality == 1 ) ? TRUE : FALSE;
 		}
 
-		// process a frame reference
-		if ( *guidType == TID_D3DRMFrame && pCurrentAnim != NULL )
+		if ( guidType == TID_D3DRMFrame && pCurrentAnim != NULL )
 		{
 			strcpy ( pCurrentAnim->szName, szName );
-			
-			// take no further action if frame (ref) token
 			SAFE_DELETE_ARRAY ( szName );
 			return true;
 		}
 	}
 
-	// MIKE - 311003
 	SAFE_DELETE_ARRAY ( szName );
 
-	// scan for embedded templates
-	while ( SUCCEEDED ( pDataObj->GetNextObject ( &pSubObj ) ) )
+	// ID3DXFile automatically resolves data references via GetChild.
+	SIZE_T nChildren = 0;
+	if ( SUCCEEDED ( pDataObj->GetChildren ( &nChildren ) ) )
 	{
-		// process embedded references
-		if ( SUCCEEDED ( pSubObj->QueryInterface ( DBIID_IDirectXFileDataReference, ( void** ) &pDataRef ) ) )
+		for ( SIZE_T iChild = 0; iChild < nChildren; iChild++ )
 		{
-			if ( SUCCEEDED ( pDataRef->Resolve ( &pSubData ) ) )
-			{
-				if ( !ParseXFileData ( pSubData, pSubFrame, szTexturePath, pSubAnimSet, pSubAnim, bAnim ) )
-					return false;
+			ID3DXFileData* pSubData = NULL;
+			if ( FAILED ( pDataObj->GetChild ( iChild, &pSubData ) ) || !pSubData )
+				continue;
 
-				SAFE_RELEASE ( pSubData );
-			}
-
-			SAFE_RELEASE ( pDataRef );
-		}
-
-		// process non - referenced embedded templates
-		if ( SUCCEEDED ( pSubObj->QueryInterface ( DBIID_IDirectXFileData, ( void** ) &pSubData ) ) )
-		{
-			if ( !ParseXFileData ( pSubData, pSubFrame, szTexturePath, pSubAnimSet, pSubAnim, bAnim ) )
-				return false;
-
+			const bool bOk = ParseXFileData ( pSubData, pSubFrame, szTexturePath, pSubAnimSet, pSubAnim, bAnim );
 			SAFE_RELEASE ( pSubData );
+			if ( !bOk )
+				return false;
 		}
-
-		SAFE_RELEASE ( pSubObj );
 	}
 
 	return true;

@@ -872,26 +872,41 @@ DARKSDK void AnglesFromMatrix ( D3DXMATRIX* pmatMatrix, D3DXVECTOR3* pVecAngles 
 }
 
 
+static bool g_bExternalD3D = false;
+
+DARKSDK void SetDirect3DDevice ( IDirect3DDevice9* pDevice )
+{
+	m_pD3D = pDevice;
+	g_bExternalD3D = ( pDevice != NULL );
+}
+
 DARKSDK bool GetD3DFromModule ( HINSTANCE hSetup )
 {
 	// get module
 	#ifndef DARKSDK_COMPILE
+	if ( m_pD3D != NULL )
+		return true;
 	if ( !hSetup )
 	{
-		g_hSetup = LoadLibrary ( "DBProSetupDebug.dll" );
-		if ( !g_hSetup ) return false;
-		hSetup = g_hSetup;
+		hSetup = GetModuleHandleA ( "DBProSetupDebug.dll" );
+		if ( !hSetup )
+		{
+			g_hSetup = LoadLibraryA ( "DBProSetupDebug.dll" );
+			if ( !g_hSetup ) return false;
+			hSetup = g_hSetup;
+		}
 	}
 	#endif
 
 	// get d3d ptr
 	#ifndef DARKSDK_COMPILE
-		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPAUIDirect3DDevice9@@XZ" );
+		g_GFX_GetDirect3DDevice = ( GFX_GetDirect3DDevicePFN ) GetProcAddress ( hSetup, "?GetDirect3DDevice@@YAPEAUIDirect3DDevice9@@XZ" );
 	#else
 		g_GFX_GetDirect3DDevice = dbGetDirect3DDevice;
 	#endif
 
 
+	if ( !g_GFX_GetDirect3DDevice ) return false;
 	m_pD3D                  = g_GFX_GetDirect3DDevice ( );
 
 	// okay
@@ -943,13 +958,19 @@ DARKSDK bool Convert ( LPSTR pFilename, DWORD_PTR* pBlock, DWORD* pdwSize )
 
 DARKSDK void Free ( LPSTR pBlock )
 {
-	// delete block
-	SAFE_DELETE(pBlock);
+	// delete block (allocated with new char[dwSize] in DBOConvertObjectToBlock)
+	SAFE_DELETE_ARRAY(pBlock);
 
 	// free object
 	Delete();
 
 	// free local DLL hook
+	if ( g_bExternalD3D )
+	{
+		m_pD3D = NULL;
+		g_bExternalD3D = false;
+	}
+
 	if ( g_hSetup )
 	{
 		FreeLibrary ( g_hSetup );

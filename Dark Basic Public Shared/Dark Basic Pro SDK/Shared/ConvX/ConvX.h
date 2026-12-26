@@ -12,8 +12,10 @@
 #include <stdio.h>
 #include <d3d9.h>
 #include <d3dx9.h>
+#include <d3dx9xof.h>
+#include <rmxfguid.h>
+#include <rmxftmpl.h>
 #include <eh.h>
-#include <dxfile.h>
 
 
 
@@ -97,7 +99,8 @@ extern "C"
 {
 	DARKSDK void	SetLegacyModeOn		( void );
 	DARKSDK void	SetLegacyModeOff	( void );
-	DARKSDK	bool	Convert				( LPSTR pFilename, DWORD *pBlock, DWORD* pdwSize );
+	DARKSDK void	SetDirect3DDevice	( IDirect3DDevice9* pDevice );
+	DARKSDK	bool	Convert				( LPSTR pFilename, DWORD_PTR *pBlock, DWORD* pdwSize );
 	DARKSDK void	Free				( LPSTR );
 }
 #else
