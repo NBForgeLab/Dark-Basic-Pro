@@ -193,7 +193,6 @@ SKIP_DIR_FRAGMENTS = (
     "\\Bullet\\Ragdoll\\DBPro\\include\\",
     "\\SimonCSG\\",
     "\\Shared\\Multiplayer\\",
-    "\\Shared\\ODE\\",
     "\\Enhancements\\ogg vorbis\\",
 )
 
