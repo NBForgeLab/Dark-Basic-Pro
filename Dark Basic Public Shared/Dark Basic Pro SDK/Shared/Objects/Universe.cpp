@@ -736,7 +736,12 @@ void cUniverse::Save ( LPSTR pFilename )
 	// leenote - 110805 - do not attempt to smooth - messes normals (for decal splats)
 
 	// save DBO storing all meshes ( textures and effects )
-	SaveDBO ( pDBOFile, pObject );
+	if ( !SaveDBO ( pDBOFile, pObject ) )
+	{
+		char szErr[512];
+		sprintf ( szErr, "[Universe] SaveDBO failed for '%s'\n", pDBOFile );
+		OutputDebugStringA ( szErr );
+	}
 
 	// compute master mesh bounds
 	for ( int iMesh = 0; iMesh < (int)m_pMasterMeshList.size ( ); iMesh++ )

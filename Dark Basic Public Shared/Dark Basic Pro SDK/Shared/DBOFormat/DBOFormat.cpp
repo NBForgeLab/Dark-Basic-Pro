@@ -5974,6 +5974,7 @@ DARKSDK_DLL bool LoadDBO ( LPSTR pFilename, sObject** ppObject )
 	// construct the object
 	if ( !DBOConvertBlockToObject ( pDBOBlock, dwBlockSize, ppObject ) )
 	{
+		char* pDeleteDBO = (char*)pDBOBlock; SAFE_DELETE_ARRAY(pDeleteDBO);
 		RunTimeError ( RUNTIMEERROR_B3DOBJECTLOADFAILED );
 		return false;
 	}
@@ -6007,10 +6008,13 @@ DARKSDK_DLL bool SaveDBO ( LPSTR pFilename, sObject* pObject )
 		
 	// save DBOBlock to file
 	if ( !DBOSaveBlockFile ( pFilename, pDBOBlock, dwBlockSize ) )
+	{
+		char* pDeleteDBO = (char*)pDBOBlock; SAFE_DELETE_ARRAY(pDeleteDBO);
 		return false;
+	}
 
 	// free block when done
-	char* pDeleteDBO = (char*)pDBOBlock; SAFE_DELETE(pDeleteDBO);
+	char* pDeleteDBO = (char*)pDBOBlock; SAFE_DELETE_ARRAY(pDeleteDBO);
 
 	// okay
 	return true;
@@ -6028,7 +6032,10 @@ DARKSDK_DLL bool CloneDBO ( sObject** ppDestObject, sObject* pSrcObject )
 		
 	// construct the new destination object
 	if ( !DBOConvertBlockToObject ( pDBOBlock, dwBlockSize, ppDestObject ) )
+	{
+		char* pDeleteDBO = (char*)pDBOBlock; SAFE_DELETE_ARRAY(pDeleteDBO);
 		return false;
+	}
 
 	// free block when done
 	char* pDeleteDBO = (char*)pDBOBlock; SAFE_DELETE_ARRAY(pDeleteDBO);

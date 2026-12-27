@@ -18,9 +18,14 @@ DARKSDK_DLL int LoadDBOEx ( LPSTR pFilename, sObject** ppObject )
 	if ( !DBOLoadBlockFile ( pFilename, &pDBOBlock, &dwBlockSize ) )
 		return -1;
 
+	char* pDeletePtr = (char*)pDBOBlock;
 	if ( !ConstructObject ( ppObject, (LPSTR*)&pDBOBlock ) )
+	{
+		SAFE_DELETE_ARRAY(pDeletePtr);
 		return -2;
+	}
 
+	SAFE_DELETE_ARRAY(pDeletePtr);
 	return 1;
 }
 
@@ -36,11 +41,15 @@ DARKSDK_DLL int SaveDBOEx ( LPSTR pFilename, sObject* pObject )
 		
 	// save DBOBlock to file
 	if ( !DBOSaveBlockFile ( pFilename, pDBOBlock, dwBlockSize ) )
+	{
+		char* pDeletePtr = (char*)pDBOBlock;
+		SAFE_DELETE_ARRAY(pDeletePtr);
 		return -3;
+	}
 
 	// free block when done
 	char* pDeletePtr = (char*)pDBOBlock;
-	SAFE_DELETE(pDeletePtr);
+	SAFE_DELETE_ARRAY(pDeletePtr);
 
 	// okay
 	return 1;

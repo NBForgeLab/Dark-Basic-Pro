@@ -12,6 +12,7 @@
 #endif
 
 #include "DBOBlock.h"
+#include "DBOBlockIO.h"
 
 //////////////////////////////////////////////////////////////////////////////////
 // GLOBAL DATA ///////////////////////////////////////////////////////////////////
@@ -1913,45 +1914,12 @@ DARKSDK_DLL bool DBOConvertBlockToObject ( DWORD_PTR pBlock, DWORD dwBlockSize, 
 
 DARKSDK_DLL bool DBOLoadBlockFile ( LPSTR pFilename, DWORD_PTR* ppBlock, DWORD* pdwSize )
 {
-	// load file
-	HANDLE hfile = CreateFile ( pFilename, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
-	if ( hfile != INVALID_HANDLE_VALUE )
-	{
-		DWORD bytesread=0;
-		*pdwSize = GetFileSize ( hfile, NULL );
-		*ppBlock = (DWORD_PTR)new char[*pdwSize];
-		ReadFile( hfile, (LPSTR)(*ppBlock), *pdwSize, &bytesread, NULL ); 
-		CloseHandle ( hfile );
-	}
-	else
-	{
-		// could not load file
-		return false;
-	}
-
-	// okay
-	return true;
+	return dbo_io::LoadBlockFile ( pFilename, ppBlock, pdwSize );
 }
 
 DARKSDK_DLL bool DBOSaveBlockFile ( LPSTR pFilename, DWORD_PTR pBlock, DWORD dwSize )
 {
-	// save new file
-	DeleteFile ( pFilename );
-	HANDLE hfile = CreateFile ( pFilename, GENERIC_WRITE, FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
-	if ( hfile != INVALID_HANDLE_VALUE )
-	{
-		DWORD byteswritten=0;
-		WriteFile( hfile, (LPSTR)pBlock, dwSize, &byteswritten, NULL ); 
-		CloseHandle ( hfile );
-	}
-	else
-	{
-		// could not create file
-		return false;
-	}
-
-	// okay
-	return true;
+	return dbo_io::SaveBlockFile ( pFilename, pBlock, dwSize );
 }
 
 
