@@ -1,6 +1,6 @@
 gosub S2
-while ((z == n) or ((z > n) and (j# <> i#))) and ((j# == n#) and ((i >= z) or (a >= a#)))
-  if a# + b == 61
+while ((z = n) or ((z > n) and (j# <> i#))) and ((j# = n#) and ((i >= z) or (a >= a#)))
+  if a# + b = 61
     for j = 1 to 19
       dim c(3)
     next j

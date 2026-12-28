@@ -1,8 +1,10 @@
 select b
   case 1
     dim i(7)
+  endcase
   case 2
     dim n(6)
+  endcase
 endselect
 for n = 1 to 6
   z$ = "887"

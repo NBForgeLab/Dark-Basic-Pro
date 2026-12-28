@@ -4,12 +4,15 @@ for x = 1 to 17
   select y
     case 1
       dim x(18)
+    endcase
     case 2
       x = x + x#
+    endcase
     case 3
       for n = 1 to 8
         r = F(a)
       next n
+    endcase
   endselect
 next x
 dim b(18)

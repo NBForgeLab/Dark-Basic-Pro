@@ -5,10 +5,13 @@ for j = 1 to 20
     select a
       case 1
         r = F(z)
+      endcase
       case 2
         gosub S2
+      endcase
       case 3
         gosub S2
+      endcase
     endselect
   next k
 next j
@@ -20,14 +23,19 @@ select y
           while a <> b#
             j$ = "37"
           endwhile
+        endcase
         case 2
           dim i(16)
+        endcase
         case 3
           r = F(x)
+        endcase
       endselect
     endwhile
+  endcase
   case 2
     k = y#
+  endcase
 endselect
 for y = 1 to 2
   r = F(j)

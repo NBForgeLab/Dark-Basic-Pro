@@ -4,7 +4,7 @@ if (35 > k# / b#) or ((b# < n#) or (c < x#))
   if (n > n#) or ((b# > a) and (b <> z#))
     dim i(2)
   else
-    if (z <= x) or (j == n#)
+    if (z <= x) or (j = n#)
       while i <= n
         for y = 1 to 10
           if c < a#
@@ -13,6 +13,7 @@ if (35 > k# / b#) or ((b# < n#) or (c < x#))
             select y
               case 1
                 gosub S2
+              endcase
             endselect
           endif
         next y
@@ -22,7 +23,7 @@ if (35 > k# / b#) or ((b# < n#) or (c < x#))
     endif
   endif
 else
-  while ((y >= y) and (c < c)) and (i == z#)
+  while ((y >= y) and (c < c)) and (i = z#)
     r = F(j)
   endwhile
 endif

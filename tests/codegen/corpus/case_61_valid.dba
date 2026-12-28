@@ -1,5 +1,5 @@
 k$ = "967"
-while (((n# <= y) or (k > c#)) or ((x# < y) and (j == k))) or ((x# > j) < n# / c#)
+while (((n# <= y) or (k > c#)) or ((x# < y) and (j = k))) or ((x# > j) < n# / c#)
   y = n * c# - 88
 endwhile
 r = F(y)

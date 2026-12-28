@@ -3,15 +3,17 @@ select k
     while ((i# > z#) and (n# >= i#)) or ((c <= a) or (x# < i#))
       exit
     endwhile
+  endcase
   case 2
     for b = 1 to 17
       y = n# * z#
     next b
+  endcase
 endselect
 dim j(20)
 r = F(a)
 if i# - i / b# / n < (k - b# > z# / a)
-  while (y == i#) and ((n <= z#) or (n <> z#))
+  while (y = i#) and ((n <= z#) or (n <> z#))
     for k = 1 to 7
       b$ = "518"
     next k
@@ -25,32 +27,39 @@ while (((b <= y) and (n# <= n#)) or ((b# <> a#) or (j >= i#))) or (((a# <> c#) o
   select j
     case 1
       dim j(7)
+    endcase
     case 2
-      while z# == y
+      while z# = y
         select a
           case 1
             a = k
+          endcase
           case 2
             gosub S3
+          endcase
           case 3
             a = z
+          endcase
         endselect
       endwhile
+    endcase
     case 3
       if n < j
         while z# > i
           if k >= z
             for z = 1 to 3
-              if z# == z
+              if z# = z
                 r = F(i)
               else
                 select x
                   case 1
                     gosub S2
+                  endcase
                   case 2
                     while b >= b
                       gosub S0
                     endwhile
+                  endcase
                 endselect
               endif
             next z
@@ -65,6 +74,7 @@ while (((b <= y) and (n# <= n#)) or ((b# <> a#) or (j >= i#))) or (((a# <> c#) o
           y = b#
         endwhile
       endif
+    endcase
   endselect
 endwhile
 b$ = "800"

@@ -1,12 +1,12 @@
 for y = 1 to 18
-  while (x# == k#) and (j > j#)
+  while (x# = k#) and (j > j#)
     r = F(z)
   endwhile
 next y
 gosub S2
-while ((z# >= b) or (c > k)) or ((a# == n) and (n# >= c#))
-  while c == z#
-    while j == c#
+while ((z# >= b) or (c > k)) or ((a# = n) and (n# >= c#))
+  while c = z#
+    while j = c#
       if c >= k#
         y$ = "494"
       else
@@ -15,13 +15,14 @@ while ((z# >= b) or (c > k)) or ((a# == n) and (n# >= c#))
             if y# > y
               while c <= b
                 for i = 1 to 2
-                  if n# == n
+                  if n# = n
                     r = F(n)
                   else
                     for c = 1 to 15
                       select i
                         case 1
                           r = F(x)
+                        endcase
                       endselect
                     next c
                   endif

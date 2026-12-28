@@ -5,8 +5,10 @@ select j
     while b > j
       y$ = "230"
     endwhile
+  endcase
   case 2
     r = F(y)
+  endcase
   case 3
     select i
       case 1
@@ -20,17 +22,22 @@ select j
                   else
                     c = b#
                   endif
+                endcase
                 case 2
                   i$ = "953"
+                endcase
               endselect
             next z
           endwhile
         else
           x = z#
         endif
+      endcase
       case 2
         z$ = "701"
+      endcase
     endselect
+  endcase
 endselect
 if c < x
   for z = 1 to 3
@@ -44,6 +51,7 @@ select c
     for x = 1 to 13
       gosub S2
     next x
+  endcase
 endselect
 n = 12
 

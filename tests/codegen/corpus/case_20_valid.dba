@@ -11,6 +11,7 @@ select z
     while i# >= b
       b$ = "79"
     endwhile
+  endcase
 endselect
 dim b(15)
 

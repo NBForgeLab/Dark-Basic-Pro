@@ -2,6 +2,7 @@ r = F(x)
 select i
   case 1
     r = F(c)
+  endcase
 endselect
 select y
   case 1
@@ -23,6 +24,7 @@ select y
                           select a
                             case 1
                               r = F(y)
+                            endcase
                             case 2
                               while x# >= c
                                 while i <> k
@@ -31,11 +33,13 @@ select y
                                       select i
                                         case 1
                                           dim x(16)
+                                        endcase
                                       endselect
                                     next z
                                   endwhile
                                 endwhile
                               endwhile
+                            endcase
                           endselect
                         endwhile
                       next c
@@ -43,8 +47,10 @@ select y
                   endwhile
                 endif
               next c
+            endcase
             case 2
               k = x
+            endcase
           endselect
         endif
       endwhile
@@ -53,8 +59,10 @@ select y
         r = F(c)
       endwhile
     endif
+  endcase
   case 2
     dim i(18)
+  endcase
 endselect
 while k# / c# / c# * n < 66
   if z * i# < i# + c

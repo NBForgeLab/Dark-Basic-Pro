@@ -88,7 +88,6 @@ bool CParameter::ValidateWithCorrectCall(CStr* pValidParamTypes, DWORD* pdwScore
 	DWORD dwParsedType=0;
 	CStr* pMathString=nullptr;
 	LPSTR pVarString=nullptr;
-	LPSTR ReturnTypeString=nullptr;
 	while(pCurrent)
 	{
 		// Determine Required Type
@@ -185,11 +184,12 @@ bool CParameter::ValidateWithCorrectCall(CStr* pValidParamTypes, DWORD* pdwScore
 						// Check if variable exists
 						if(g_pVarTable->FindVariableExist(pVarString, dwArrFlag))
 						{
-							ReturnTypeString=nullptr;
-							if(g_pVarTable->FindTypeOfVariable(pVarString, dwArrFlag, &ReturnTypeString))
+							LPSTR rawType = nullptr;
+							if(g_pVarTable->FindTypeOfVariable(pVarString, dwArrFlag, &rawType))
 							{
+								const std::unique_ptr<char[]> typeName(rawType);
 								// Determine var type
-								dwParsedType=g_pVarTable->GetBasicTypeValue(ReturnTypeString);
+								dwParsedType=g_pVarTable->GetBasicTypeValue(typeName.get());
 								if(dwParsedType==1001)
 								{
 									// leefix - 280603 - If Array Ptr Required, use DWORD here
@@ -211,7 +211,6 @@ bool CParameter::ValidateWithCorrectCall(CStr* pValidParamTypes, DWORD* pdwScore
 								}
 								if(dwParsedType%1000>100) dwParsedType-=100;
 								if(dwTypeRequired==dwParsedType) dwThisScore=10;
-								SafeDelete(ReturnTypeString);
 							}
 						}
 					}

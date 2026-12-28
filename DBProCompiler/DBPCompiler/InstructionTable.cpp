@@ -1647,11 +1647,9 @@ bool CInstructionTable::LoadCommandsFromDescriptor(const char* pCategory, const 
 
 		// Duplicate overloads are skipped with the same tolerant policy as
 		// TurnStringIntoCommand (first registration wins, load continues).
-		LPSTR lpConflictingDLLName = nullptr;
 		AddCommandCore2(cmd.keyword, pDLLName, callToken, params,
 			dwReturnParam, dwParamCount, 0, 0, dwStarPos, passArrayAsInput,
-			pParamDesc, &lpConflictingDLLName);
-		SafeDelete(lpConflictingDLLName);
+			pParamDesc, nullptr);
 
 		if (g_pDBPCompiler && g_pDBPCompiler->GetGenerateHelpTxtMode())
 		{
@@ -1786,12 +1784,7 @@ bool CInstructionTable::TurnStringIntoCommand(LPCSTR pCategory, LPCSTR pDLLName,
 		// Add Command To Database
 		if(strcmp(pDecorated->GetStr(), "??")!=0)
 		{
-			LPSTR lpConflictingDLLName = nullptr;
-			if(AddCommandCore2(pName->GetStr(), pDLLName, pDecorated->GetStr(), pParam->GetStr(), dwReturnParam, pParam->Length(), 0, 0, dwStarPos, bPassArrayPtrAsInput, pParamDesc.release(), &lpConflictingDLLName)==false)
-			{
-				// Command already exists (either in same DLL or another DLL); ignore and continue loading remaining commands
-				SafeDelete(lpConflictingDLLName);
-			}
+			AddCommandCore2(pName->GetStr(), pDLLName, pDecorated->GetStr(), pParam->GetStr(), dwReturnParam, pParam->Length(), 0, 0, dwStarPos, bPassArrayPtrAsInput, pParamDesc.release(), nullptr);
 		}
 
 		// If active, add Command To HelpText Folder

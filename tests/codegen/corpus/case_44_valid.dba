@@ -6,12 +6,15 @@ dim b(19)
 select b
   case 1
     dim b(2)
+  endcase
   case 2
     j$ = "199"
+  endcase
   case 3
     for k = 1 to 17
       r = F(b)
     next k
+  endcase
 endselect
 
 function F(k)

@@ -2,6 +2,7 @@ k$ = "536"
 select k
   case 1
     r = F(y)
+  endcase
 endselect
 r = F(b)
 

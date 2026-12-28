@@ -1,8 +1,8 @@
 a$ = "400"
 if (i# <= x) and (k# >= b#)
   for i = 1 to 6
-    while a == x
-      while i == x#
+    while a = x
+      while i = x#
         if y# > c#
           dim i(19)
         else
@@ -27,20 +27,26 @@ while (b# <> k#) or (j <= b#)
             select n
               case 1
                 dim x(19)
+              endcase
             endselect
+          endcase
           case 2
             while c < c
               n$ = "129"
             endwhile
+          endcase
         endselect
+      endcase
       case 2
         a = k#
+      endcase
       case 3
-        while x == k#
+        while x = k#
           while y# >= b
             gosub S2
           endwhile
         endwhile
+      endcase
     endselect
   endwhile
 endwhile

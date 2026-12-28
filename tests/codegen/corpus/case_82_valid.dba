@@ -10,9 +10,10 @@ select k
     while k <= b
       x = x#
     endwhile
+  endcase
   case 2
     while i# < x#
-      if b == b#
+      if b = b#
         gosub S2
       else
         while z# >= c#
@@ -20,6 +21,7 @@ select k
         endwhile
       endif
     endwhile
+  endcase
 endselect
 k$ = "263"
 

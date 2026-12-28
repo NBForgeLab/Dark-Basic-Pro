@@ -1,12 +1,13 @@
 select i
   case 1
-    if ((n# == k#) or (c# < j#)) or ((a <= y#) or (k == c#))
-      while (n < j#) or (n == a#)
+    if ((n# = k#) or (c# < j#)) or ((a <= y#) or (k = c#))
+      while (n < j#) or (n = a#)
         gosub S0
       endwhile
     else
       k = i / y#
     endif
+  endcase
   case 2
     if i# - j# < i# * j
       for j = 1 to 17
@@ -16,8 +17,10 @@ select i
           select k
             case 1
               dim y(9)
+            endcase
             case 2
               r = F(x)
+            endcase
           endselect
         endif
       next j
@@ -25,22 +28,28 @@ select i
       select k
         case 1
           dim x(19)
+        endcase
       endselect
     endif
+  endcase
   case 3
     z = n# / a# / x# * z
+  endcase
 endselect
 select n
   case 1
     r = F(n)
+  endcase
   case 2
     if i <= y#
       dim j(11)
     else
       dim y(12)
     endif
+  endcase
   case 3
     r = F(y)
+  endcase
 endselect
 
 function F(i)

@@ -7,10 +7,13 @@ for n = 1 to 15
           exit
         next b
       next x
+    endcase
     case 2
       y$ = "90"
+    endcase
     case 3
       r = F(y)
+    endcase
   endselect
 next n
 

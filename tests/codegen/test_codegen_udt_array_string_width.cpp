@@ -116,7 +116,7 @@ protected:
                                      << " parser=" << snapshot.parserErrorMessage;
         ASSERT_TRUE(snapshot.emitted) << "stage=" << snapshot.stage
                                       << " error=" << snapshot.errorMessage;
-        ASSERT_FALSE(snapshot.hasError) << snapshot.errorMessage;
+        ASSERT_TRUE(snapshot.compiledCleanly()) << snapshot.errorMessage;
 
         lines = SplitLines(snapshot.listing);
 
@@ -183,7 +183,7 @@ end
 )");
     ASSERT_TRUE(snapshot.emitted) << "stage=" << snapshot.stage
                                   << " error=" << snapshot.errorMessage;
-    ASSERT_FALSE(snapshot.hasError) << snapshot.errorMessage;
+    ASSERT_TRUE(snapshot.compiledCleanly()) << snapshot.errorMessage;
 
     const std::vector<std::string> lines = SplitLines(snapshot.listing);
     const std::size_t duplicate = FindForward(lines, 0, kDuplicate);

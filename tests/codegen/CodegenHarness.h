@@ -29,12 +29,25 @@ namespace dbp::codegen {
 struct ReferenceRecord {
     std::uint32_t offset = 0;      ///< byte offset inside the emitted program
     std::string   label;           ///< unresolved symbolic or numeric label
+    std::optional<std::uint64_t> symbolOffset; ///< from the compiler tables before serialization
     std::uint32_t slotBytes = 0;   ///< width of the operand slot (4 or 8)
     std::uint32_t relEnd = 0;      ///< end of the enclosing instruction
 };
 
+/// Serialized fixup emitted by UpdateMCBRefData.
+struct Relocation {
+    std::uint32_t offset, kind, width, relEnd;
+    std::uint64_t index;
+};
+
 /// Everything one compilation produced.
 struct Snapshot {
+    std::vector<Relocation> relocations;
+    [[nodiscard]] bool compiledCleanly() const {
+        return parsed && emitted && relocated && !hasError && !hasParserError &&
+               !bytes.empty() && bytes == relocatedBytes && refs.size() == relocations.size();
+    }
+
     // --- lifecycle -------------------------------------------------------
     bool   parsed = false;    ///< MakeStatements() completed without failure
     bool   emitted = false;   ///< the statement walk ran to completion
@@ -49,7 +62,7 @@ struct Snapshot {
 
     // --- outputs ---------------------------------------------------------
     std::vector<std::uint8_t> bytes;         ///< raw machine code
-    std::vector<std::uint8_t> relocatedBytes;///< machine code after relocation
+    std::vector<std::uint8_t> relocatedBytes;///< machine code copied into the EXE before runtime linking
     std::string listing;                     ///< DBM textual assembly listing
     std::vector<ReferenceRecord> refs;       ///< pre-relocation references
     std::size_t listingLines = 0;
@@ -69,8 +82,7 @@ struct Snapshot {
 
 /// Knobs for a single compilation.
 struct Options {
-    /// Run UpdateMCB() + UpdateMCBRefData() after emission so that operand
-    /// slots are patched and can be checked for left-over placeholders.
+    /// Serialize the MCB and resolve its fixup table. Runtime linking is separate.
     bool relocate = true;
 
     /// Capture the DBM textual listing (requires a scratch buffer).
@@ -82,6 +94,8 @@ struct Options {
     /// Load plugin-exported commands from the runtime root. Off by default:
     /// it requires the installed runtime and is not hermetic.
     bool loadPluginCommands = false;
+    bool expandConstants = false;
+    std::vector<std::string> pluginFiles;
 };
 
 /// Process-wide one-time bootstrap (instruction database + a CDBPCompiler

@@ -71,12 +71,12 @@ std::string Expr(int depth) {
 // logical operators and/or so generated programs stay grammatically valid.
 std::string BoolExpr(int depth) {
     if (depth <= 0) {
-        const char* ops[] = {"==", "<>", ">", "<", ">=", "<="};
+        const char* ops[] = {"=", "<>", ">", "<", ">=", "<="};
         return Expr(0) + " " + std::string(ops[RandInt(0, 5)]) + " " + Expr(0);
     }
     switch (RandInt(0, 2)) {
         case 0: {
-            const char* op = RandInt(0, 2) == 0 ? "==" : (RandInt(0, 1) ? ">" : "<");
+            const char* op = RandInt(0, 2) == 0 ? "=" : (RandInt(0, 1) ? ">" : "<");
             return Expr(depth - 1) + " " + std::string(op) + " " + Expr(depth - 1);
         }
         case 1: return "(" + BoolExpr(depth - 1) + ") and (" + BoolExpr(depth - 1) + ")";
@@ -124,6 +124,7 @@ std::string Statement(int indent, int depth, bool inLoop) {
             for (int c = 0; c < cases; ++c) {
                 s += pad + "  case " + std::to_string(c + 1) + "\r\n";
                 s += Statement(indent + 2, depth - 1, false);
+                s += pad + "  endcase\r\n";
             }
             s += pad + "endselect\r\n";
             return s;

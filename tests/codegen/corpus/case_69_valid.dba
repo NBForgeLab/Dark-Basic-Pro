@@ -1,5 +1,5 @@
 dim n(9)
-while 43 == c * i#
+while 43 = c * i#
   dim b(12)
 endwhile
 gosub S1

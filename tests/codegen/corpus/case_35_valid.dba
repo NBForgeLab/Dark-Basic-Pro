@@ -14,8 +14,10 @@ else
           endif
         next z
       next b
+    endcase
     case 2
       r = F(y)
+    endcase
     case 3
       select b
         case 1
@@ -24,12 +26,14 @@ else
           else
             dim y(4)
           endif
+        endcase
       endselect
+    endcase
   endselect
 endif
 for n = 1 to 10
   for b = 1 to 17
-    while z# == n
+    while z# = n
       while i >= n#
         y = z
       endwhile
@@ -46,19 +50,23 @@ if (((n >= c) or (x# >= y#)) and ((j# <> j#) and (b# >= k#))) or (((x <= c#) or 
           exit
         next a
       endif
+    endcase
     case 2
       if (a < j) and (j <> b#)
         b = y#
       else
         r = F(c)
       endif
+    endcase
     case 3
       select x
         case 1
           while j# >= c#
             r = F(k)
           endwhile
+        endcase
       endselect
+    endcase
   endselect
 else
   for i = 1 to 18
@@ -72,8 +80,10 @@ select z
     else
       gosub S2
     endif
+  endcase
   case 2
     y = j#
+  endcase
 endselect
 
 function F(z)

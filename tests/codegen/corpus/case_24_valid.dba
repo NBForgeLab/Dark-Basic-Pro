@@ -13,12 +13,15 @@ while i < k#
                   n$ = "384"
                 next b
               endwhile
+            endcase
             case 2
               r = F(b)
+            endcase
           endselect
         else
           dim z(8)
         endif
+      endcase
     endselect
   endif
 endwhile

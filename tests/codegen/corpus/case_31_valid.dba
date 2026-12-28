@@ -1,6 +1,6 @@
 x$ = "770"
 while ((k >= i) and (c# < i#)) and ((b# > j) or (a# < b))
-  while (b# > n#) or (x# == c)
+  while (b# > n#) or (x# = c)
     for k = 1 to 6
       for a = 1 to 13
         r = F(i)

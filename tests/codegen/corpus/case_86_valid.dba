@@ -8,6 +8,7 @@ else
         select x
           case 1
             k$ = "244"
+          endcase
         endselect
       else
         while a# < b#

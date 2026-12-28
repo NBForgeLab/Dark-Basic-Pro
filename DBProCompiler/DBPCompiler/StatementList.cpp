@@ -32,6 +32,8 @@ CStatementList::CStatementList()
 	m_FileDataSize=0;
 
 	m_dwLastCharInDataPosition=0;
+	m_dwLastStampedCharInDataPosition=0;
+	m_iNestCount=0;
 	m_dwTokenLineNumber=0;
 	m_dwLineNumber=0;
 	m_dwTempVariableIndex=0;
@@ -60,6 +62,9 @@ CStatementList::CStatementList()
 	m_bDisableParsingToCR=false;
 	m_bDisableParsingFull=false;
 	m_bPermitLabelAsValue=false;
+	m_bLocalVarUsage=false;
+	m_bWriteStarted=false;
+	m_pRefStatementDuringWrite=nullptr;
 
 	m_dwLastLineNumber=0;
 

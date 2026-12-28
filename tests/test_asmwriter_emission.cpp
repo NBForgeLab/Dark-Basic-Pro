@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <cstring>
+#include <optional>
 #include <vector>
 #include <windows.h>
 #include "DBPLogger.h"
@@ -8,6 +9,7 @@
 #include "StatementList.h"
 #include "StructTable.h"
 #include "Error.h"
+#include "EXEBlock.h"
 
 #include "CompilerContext.h"
 #include "DebuggerInterface.h"
@@ -17,6 +19,20 @@ extern CStructTable*     g_pStructTable;
 extern CStatementList*   g_pStatementList;
 extern ICodeGenerator*   g_pASMWriter;
 extern CError*           g_pErrorReport;
+
+TEST(CodegenWriterDefaults, ArraySafetyIsIndependentOfStorageHistory)
+{
+    DBPLogger::Initialize("test_asmwriter_emission.log");
+    std::optional<CASMWriter> writer(std::in_place);
+    for (bool previous : {false, true}) {
+        writer->SetDefaultCompileFlags(previous);
+        writer.emplace();
+        // The compiler's default when no setup.ini overrides it is SafeArrays=yes.
+        EXPECT_TRUE(writer->GetArrayCheckFlag());
+        writer->SetDefaultCompileFlags(false);
+        EXPECT_FALSE(writer->GetArrayCheckFlag());
+    }
+}
 
 // Characterization suite for the CASMWriter emission hotspots: each test
 // drives a machine-code emission path that owns heap CStr formatting
@@ -55,6 +71,28 @@ protected:
 
 // Double immediate load + push walks the pDWORD1/2Str and pTemp1/2Str
 // temporaries in WriteASMXtoRAX (IMM to XMM0) and WriteASMRAXtoX (STACK).
+TEST_F(ASMWriterEmissionTest, MachineCodeAllocationSurvivesAppendAndIsReleasedByClear) {
+    auto& exe = *m_pContext->pEXE;
+    auto* source = m_pWriter->GetMachineCodeBuffer().GetProgramStart();
+    source[0] = 1;
+    ASSERT_TRUE(m_pWriter->UpdateMCB(1));
+    source[0] = 2;
+    ASSERT_TRUE(m_pWriter->UpdateMCB(1));
+    EXPECT_EQ(exe.m_dwStartOfMiniMC, 1u);
+    ASSERT_EQ(exe.m_dwSizeOfMCB, 2u);
+    auto* block = exe.m_pMachineCodeBlock;
+    ASSERT_NE(block, nullptr);
+    EXPECT_EQ(block[0], 1);
+    EXPECT_EQ(block[1], 2);
+    MEMORY_BASIC_INFORMATION info{};
+    ASSERT_NE(VirtualQuery(block, &info, sizeof(info)), 0u);
+    EXPECT_EQ(info.AllocationBase, block);
+    EXPECT_EQ(info.Protect, PAGE_READWRITE);
+    exe.Clear();
+    ASSERT_NE(VirtualQuery(block, &info, sizeof(info)), 0u);
+    EXPECT_EQ(info.State, MEM_FREE);
+}
+
 TEST_F(ASMWriterEmissionTest, EmitsDoubleImmediateLoadAndPush) {
     CStr value("2.5");
     m_pWriter->WriteASMXtoRAX(static_cast<DWORD>(ParamMode::Imm), &value, NULL, 8, 0);

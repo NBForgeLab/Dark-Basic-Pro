@@ -144,6 +144,9 @@ add_executable(dbp_tests
 
 dbp_apply_modern_cpp_options(dbp_tests)
 
+# Codegen fixtures load these command tables from DLLs next to the test binary.
+add_dependencies(dbp_tests DBProCore dbp_plugin_text)
+
 target_link_libraries(dbp_tests PRIVATE
     dbp_package
     dbp_compiler_lib
@@ -250,6 +253,12 @@ endif()
 add_test(NAME dbp_tests COMMAND dbp_tests)
 set_tests_properties(dbp_tests PROPERTIES ${dbp_test_properties})
 
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME dbp_codegen_runner_tests
+        COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/codegen/test_run_codegen_tests.py")
+endif()
+
 # ---------------------------------------------------------------------------
 # Codegen fuzz-corpus tooling (coverage expansion)
 # ---------------------------------------------------------------------------
@@ -268,6 +277,7 @@ add_executable(dbp_codegen_corpus_runner
     codegen/CodegenHarness.cpp
 )
 target_compile_features(dbp_codegen_corpus_runner PRIVATE cxx_std_17)
+dbp_enable_sanitizers(dbp_codegen_corpus_runner)
 target_link_libraries(dbp_codegen_corpus_runner PRIVATE
     dbp_compiler_lib
     spdlog::spdlog

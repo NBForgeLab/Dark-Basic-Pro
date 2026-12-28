@@ -4,8 +4,10 @@ endwhile
 select j
   case 1
     a = (c# * i# > k# / k#)
+  endcase
   case 2
     n$ = "946"
+  endcase
 endselect
 
 function F(n)

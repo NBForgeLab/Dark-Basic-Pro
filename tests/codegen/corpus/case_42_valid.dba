@@ -1,4 +1,4 @@
-if j + b == 18
+if j + b = 18
   while x# > c
     if c# > i
       dim k(16)
@@ -13,28 +13,30 @@ c = 39
 for n = 1 to 13
   x = (z > k#)
 next n
-while ((j > j#) and (z# <> j)) or ((c# < j) or (n# == z#))
+while ((j > j#) and (z# <> j)) or ((c# < j) or (n# = z#))
   dim x(16)
 endwhile
 dim c(16)
 select a
   case 1
-    if x == x
+    if x = x
       if y# > z#
         for x = 1 to 6
-          if x# == j
+          if x# = j
             while z <> y#
               a$ = "925"
             endwhile
           else
-            if c# == n
+            if c# = n
               select z
                 case 1
                   dim c(7)
+                endcase
                 case 2
                   for j = 1 to 17
                     r = F(b)
                   next j
+                endcase
               endselect
             else
               if b# >= c
@@ -56,8 +58,10 @@ select a
                   select k
                     case 1
                       c = y#
+                    endcase
                     case 2
                       dim n(3)
+                    endcase
                     case 3
                       if c# > a
                         dim y(2)
@@ -66,13 +70,17 @@ select a
                           exit
                         next n
                       endif
+                    endcase
                   endselect
                 endwhile
               next z
+            endcase
             case 2
               gosub S1
+            endcase
             case 3
               r = F(x)
+            endcase
           endselect
         endif
       endif
@@ -85,7 +93,7 @@ select a
             if b <> k#
               gosub S0
             else
-              if n# == n#
+              if n# = n#
                 for j = 1 to 19
                   while y# >= i#
                     if y# > j#
@@ -99,11 +107,14 @@ select a
                 i = a#
               endif
             endif
+          endcase
           case 2
             dim x(13)
+          endcase
         endselect
       endif
     endif
+  endcase
 endselect
 
 function F(x)

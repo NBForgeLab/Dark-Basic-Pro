@@ -1,26 +1,32 @@
 r = F(c)
 r = F(b)
 b$ = "709"
-while a# - n == 38
+while a# - n = 38
   while (y >= b#) and (c# > n#)
     select i
       case 1
         select b
           case 1
             x$ = "436"
+          endcase
           case 2
             dim x(8)
+          endcase
           case 3
             r = F(i)
+          endcase
         endselect
+      endcase
       case 2
         gosub S1
+      endcase
       case 3
         z = c
+      endcase
     endselect
   endwhile
 endwhile
-while j - k# == (a# > z#)
+while j - k# = (a# > z#)
   r = F(n)
 endwhile
 

@@ -35,6 +35,8 @@
 #include "StatementList.h"
 #include "StructTable.h"
 #include "VarTable.h"
+#include "LabelTable.h"
+#include "ReferenceTracker.h"
 
 #include "DB3.h"
 
@@ -48,6 +50,7 @@ extern CStructTable*      g_pStructTable;
 extern CStatementList*    g_pStatementList;
 extern CInstructionTable* g_pInstructionTable;
 extern CVarTable*         g_pVarTable;
+extern CLabelTable*       g_pLabelTable;
 
 namespace dbp::codegen {
 namespace {
@@ -156,6 +159,18 @@ Snapshot CompileSnippet(std::string_view source, const Options& options)
 
     EnsureEnvironment();
 
+    // A prescan adds user functions to the instruction table. Never let them
+    // shadow identifiers in a later, independent translation unit.
+    struct RestoreGlobals {
+        CInstructionTable* instructions = g_pInstructionTable;
+        CError* errors = g_pErrorReport;
+        ~RestoreGlobals() {
+            g_pInstructionTable = instructions;
+            g_pErrorReport = errors;
+        }
+    } restore;
+    g_pInstructionTable = nullptr;
+    g_pErrorReport = nullptr;
     CompilerContext context;
     context.Initialize();
     g_pStructTable->SetStructDefaults();
@@ -165,7 +180,33 @@ Snapshot CompileSnippet(std::string_view source, const Options& options)
         g_pInstructionTable->LoadInstructionDatabase();
     }
 
+    for (const auto& file : options.pluginFiles) {
+        wchar_t exe[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        const auto dll = std::filesystem::path(exe).parent_path() / "plugins" / file;
+        if (!std::filesystem::is_regular_file(dll) ||
+            !g_pInstructionTable->LoadCommandsFromDLL("plugins", dll.string().c_str())) {
+            snapshot.hasError = true;
+            snapshot.errorMessage = "Cannot load commands from " + dll.string();
+            context.Cleanup();
+            return snapshot;
+        }
+    }
+
     std::string program = ToCompilerSource(source);
+    if (options.expandConstants) {
+        CDBPCompiler preprocessor(g_harnessCompilerPath);
+        preprocessor.m_FileDataSize = static_cast<DWORD>(program.size());
+        preprocessor.m_pFileData = new char[program.size() + 1];
+        std::copy_n(program.c_str(), program.size() + 1, preprocessor.m_pFileData);
+        if (!preprocessor.UnfoldFileDataConstants()) {
+            snapshot.hasError = true;
+            snapshot.stage = "UnfoldFileDataConstants";
+            context.Cleanup();
+            return snapshot;
+        }
+        program.assign(preprocessor.GetFilePtr(), preprocessor.GetFileData());
+    }
     if (program.empty()) {
         program = "\r\n";
     }
@@ -175,7 +216,16 @@ Snapshot CompileSnippet(std::string_view source, const Options& options)
     snapshot.parsed = g_pStatementList->MakeStatements(program.data(),
                                                        static_cast<DWORD>(program.size()));
 
-    const bool hadParseError = snapshot.parsed ? false : g_pErrorReport->IsError();
+    if (!snapshot.parsed) {
+        snapshot.hasError = g_pErrorReport->IsError();
+        snapshot.hasParserError = g_pErrorReport->IsParserError();
+        if (snapshot.hasError) snapshot.errorMessage = g_pErrorReport->GetErrorString();
+        if (snapshot.hasParserError) snapshot.parserErrorMessage = g_pErrorReport->GetParserErrorString();
+        snapshot.elapsedMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - started).count();
+        context.Cleanup();
+        return snapshot;
+    }
 
     // --- backend init -----------------------------------------------------
     if (!g_pASMWriter->CreateASMHeader()) {
@@ -227,6 +277,12 @@ Snapshot CompileSnippet(std::string_view source, const Options& options)
     const DWORD emitted = writer->GetCurrentMCPosition();
     const char* base = mcb.GetProgramStart();
     snapshot.capacity = mcb.GetMCBlockSize();
+    if (emitted > snapshot.capacity || (emitted != 0 && !base)) {
+        snapshot.hasError = true;
+        snapshot.errorMessage = "Invalid machine-code buffer range";
+        context.Cleanup();
+        return snapshot;
+    }
     if (base != nullptr) {
         if (emitted > 0) {
             snapshot.bytes.assign(
@@ -234,7 +290,7 @@ Snapshot CompileSnippet(std::string_view source, const Options& options)
                 reinterpret_cast<const std::uint8_t*>(base) + emitted);
         }
         // Capture the canary region that follows the emitted program.
-        const DWORD guardLength = std::min<DWORD>(64, mcb.GetMCBlockSize() - emitted);
+        const DWORD guardLength = std::min<DWORD>(64, snapshot.capacity - emitted);
         if (guardLength > 0) {
             const char* guardBase = base + emitted;
             snapshot.guardBytes.assign(
@@ -249,6 +305,21 @@ Snapshot CompileSnippet(std::string_view source, const Options& options)
         copy.label = record.label;
         copy.slotBytes = record.slotBytes;
         copy.relEnd = record.relEnd;
+        // Snapshot the intended target before UpdateMCBRefData serializes it.
+        if (auto parsed = ParseReferenceLabel(record.label)) {
+            if (parsed->kind == ReferenceKind::Variable) {
+                if (auto* var = g_pVarTable->FindVariable(nullptr, parsed->symbol.data(),
+                                                         parsed->isArray ? 1u : 0u))
+                    copy.symbolOffset = std::uint64_t{var->GetOffsetValue()} + parsed->memoryOffset;
+            } else if (parsed->kind == ReferenceKind::CodeLabel ||
+                       parsed->kind == ReferenceKind::DataLabel) {
+                if (auto* target = g_pLabelTable->FindLabel(parsed->symbol))
+                    copy.symbolOffset = parsed->kind == ReferenceKind::CodeLabel ?
+                        target->GetBytePosition() : target->GetDataIndex();
+            } else {
+                copy.symbolOffset = parsed->index;
+            }
+        }
         snapshot.refs.push_back(std::move(copy));
     }
 
@@ -270,12 +341,16 @@ Snapshot CompileSnippet(std::string_view source, const Options& options)
     if (ok && options.relocate) {
         snapshot.stage = "UpdateMCB";
         if (writer->UpdateMCB(emitted)) {
-            const DWORD errorsBefore = g_pErrorReport != nullptr && g_pErrorReport->IsError() ? 1u : 0u;
             if (writer->UpdateMCBRefData()) {
+                for (DWORD i = 0; i < g_pEXE->m_dwNumberOfReferences; ++i) {
+                    snapshot.relocations.push_back({
+                        g_pEXE->m_pRefArray[i], g_pEXE->m_pRefTypeArray[i],
+                        g_pEXE->m_pRefWidthArray[i], g_pEXE->m_pRefRelEndArray[i],
+                        g_pEXE->m_pRefIndexArray[i]});
+                }
                 snapshot.relocated = true;
                 snapshot.stage = "UpdateMCBRefData";
             }
-            (void)errorsBefore;
 
             if (g_pEXE != nullptr && g_pEXE->m_pMachineCodeBlock != nullptr && g_pEXE->m_dwSizeOfMCB > 0) {
                 const std::uint8_t* relocatedBase = g_pEXE->GetMachineCodeBlockBytePointer();
@@ -296,13 +371,6 @@ Snapshot CompileSnippet(std::string_view source, const Options& options)
             snapshot.parserErrorMessage = std::string(g_pErrorReport->GetParserErrorString());
         }
     }
-    if (hadParseError) {
-        snapshot.hasError = true;
-        if (snapshot.errorMessage.empty()) {
-            snapshot.errorMessage = "MakeStatements failed";
-        }
-    }
-
     snapshot.elapsedMs = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - started).count();
 
@@ -496,11 +564,10 @@ bool CompareOrUpdateGolden(const std::filesystem::path& goldenPath,
         std::filesystem::create_directories(goldenPath.parent_path(), ec);
         std::FILE* file = nullptr;
         const auto wide = goldenPath.wstring();
-        if (_wfopen_s(&file, wide.c_str(), L"wb") == 0 && file != nullptr) {
-            std::fwrite(actual.data(), 1, actual.size(), file);
-            std::fclose(file);
-        }
-        return true;
+        if (ec || _wfopen_s(&file, wide.c_str(), L"wb") != 0 || !file)
+            return false;
+        const auto written = std::fwrite(actual.data(), 1, actual.size(), file);
+        return std::fclose(file) == 0 && written == actual.size();
     }
 
     std::string expected;
@@ -521,7 +588,8 @@ bool CompareOrUpdateGolden(const std::filesystem::path& goldenPath,
         while ((read = std::fread(buffer, 1, sizeof(buffer), file)) > 0) {
             expected.append(buffer, read);
         }
-        std::fclose(file);
+        const bool readOk = !std::ferror(file);
+        if (std::fclose(file) != 0 || !readOk) return false;
     }
 
     if (expected == actual) {

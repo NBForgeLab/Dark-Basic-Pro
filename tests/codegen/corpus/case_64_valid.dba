@@ -4,10 +4,13 @@ select n
     for j = 1 to 17
       dim i(17)
     next j
+  endcase
   case 2
     dim n(3)
+  endcase
   case 3
     z = ((b > a) > b# + z#)
+  endcase
 endselect
 if (z# < z) or ((b# <> b) and (a >= a))
   for k = 1 to 9
@@ -22,6 +25,7 @@ else
         for x = 1 to 9
           gosub S0
         next x
+      endcase
     endselect
   endwhile
 endif

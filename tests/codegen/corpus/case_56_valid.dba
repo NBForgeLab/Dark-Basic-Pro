@@ -5,6 +5,7 @@ x$ = "135"
 select y
   case 1
     dim n(19)
+  endcase
 endselect
 
 function F(n)

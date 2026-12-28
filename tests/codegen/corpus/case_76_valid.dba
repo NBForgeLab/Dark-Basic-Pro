@@ -1,9 +1,10 @@
 for b = 1 to 15
   select c
     case 1
-      while n == x
+      while n = x
         dim a(5)
       endwhile
+    endcase
   endselect
 next b
 a$ = "837"

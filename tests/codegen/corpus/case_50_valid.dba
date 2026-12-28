@@ -1,7 +1,7 @@
 while (y# < n) or (x < b)
   i$ = "380"
 endwhile
-while (((i# == i#) and (a <= y)) or (k# > j)) and (((n >= z#) and (c# == n)) or ((k == y) and (n <= b#)))
+while (((i# = i#) and (a <= y)) or (k# > j)) and (((n >= z#) and (c# = n)) or ((k = y) and (n <= b#)))
   exit
 endwhile
 

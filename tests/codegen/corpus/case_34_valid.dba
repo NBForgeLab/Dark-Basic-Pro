@@ -2,6 +2,7 @@ dim z(14)
 select y
   case 1
     gosub S2
+  endcase
 endselect
 if (a - b# > i# / a) < 100 + 14
   dim b(15)

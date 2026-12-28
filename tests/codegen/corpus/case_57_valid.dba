@@ -10,7 +10,7 @@ for c = 1 to 17
     next a
   endif
 next c
-if (i# < b#) and ((j <> i) or (a# == k#))
+if (i# < b#) and ((j <> i) or (a# = k#))
   gosub S2
 else
   select i
@@ -18,13 +18,16 @@ else
       while n# >= y#
         r = F(a)
       endwhile
+    endcase
     case 2
       gosub S2
+    endcase
   endselect
 endif
 select i
   case 1
     n = b#
+  endcase
 endselect
 
 function F(j)

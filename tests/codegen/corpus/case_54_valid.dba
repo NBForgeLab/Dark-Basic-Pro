@@ -1,13 +1,16 @@
-while 27 == a# + j * 20
+while 27 = a# + j * 20
   select z
     case 1
       r = F(x)
+    endcase
     case 2
       dim c(3)
+    endcase
     case 3
       select k
         case 1
           k$ = "112"
+        endcase
         case 2
           for c = 1 to 12
             if j# >= a#
@@ -20,20 +23,26 @@ while 27 == a# + j * 20
               next z
             endif
           next c
+        endcase
         case 3
-          while b == j
+          while b = j
             select b
               case 1
                 while i >= j
                   dim j(17)
                 endwhile
+              endcase
               case 2
                 dim i(7)
+              endcase
               case 3
                 dim b(14)
+              endcase
             endselect
           endwhile
+        endcase
       endselect
+    endcase
   endselect
 endwhile
 a$ = "575"

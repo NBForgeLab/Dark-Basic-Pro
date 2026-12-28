@@ -2,10 +2,12 @@ while (i# > k) or ((c# <= n#) or (a# < i#))
   select y
     case 1
       dim c(15)
+    endcase
     case 2
       for k = 1 to 3
         gosub S2
       next k
+    endcase
   endselect
 endwhile
 y = 86

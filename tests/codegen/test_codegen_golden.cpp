@@ -99,6 +99,7 @@ TEST_P(CodegenGoldenFileTest, MatchesStoredGolden)
     options.captureListing = true;
 
     const Snapshot snapshot = CompileSnippet(source, options);
+    ASSERT_TRUE(snapshot.compiledCleanly()) << caseName << ": " << snapshot.errorMessage;
     const std::string document = RenderGoldenDocument(snapshot, caseName);
 
     if (UpdateGoldensEnabled()) {
@@ -130,6 +131,7 @@ TEST_P(CodegenGoldenFileTest, GoldenCaseCompilesCleanly)
 
     const Snapshot snapshot = CompileSnippet(source);
 
+    EXPECT_FALSE(snapshot.hasError) << snapshot.errorMessage;
     EXPECT_FALSE(snapshot.hasParserError)
         << caseName << ": parser error -> " << snapshot.parserErrorMessage;
     EXPECT_TRUE(snapshot.parsed) << caseName << ": MakeStatements failed at " << snapshot.stage;

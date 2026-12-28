@@ -45,58 +45,75 @@ bool CExpressionParser::IsNumericLiteral(std::string_view svText) const noexcept
 bool CExpressionParser::CheckForSymbol(std::string_view svText, DWORD dwSP, DWORD* pdwMathType, DWORD* pdwPriority, DWORD* pdwSymbolWidth) const noexcept
 {
     if (svText.empty() || dwSP >= svText.length()) return false;
-    
-    DWORD dwMathType = 0;
-    DWORD dwPriority = 0;
-    DWORD dwSymbolWidth = 0;
-    
-    std::string_view sub = svText.substr(dwSP);
 
-    // Single character symbols
-    char c = sub[0];
-    if (c == '^') { dwMathType = 1; dwPriority = 1; dwSymbolWidth = 1; }
-    else if (c == '/') { dwMathType = 3; dwPriority = 2; dwSymbolWidth = 1; }
-    else if (c == '*') { dwMathType = 2; dwPriority = 3; dwSymbolWidth = 1; }
-    else if (c == '+') { dwMathType = 4; dwPriority = 5; dwSymbolWidth = 1; }
-    else if (c == '-') { dwMathType = 5; dwPriority = 4; dwSymbolWidth = 1; }
-    else if (c == '=') { dwMathType = 27; dwPriority = 27; dwSymbolWidth = 1; }
-    else if (c == '>') { dwMathType = 25; dwPriority = 25; dwSymbolWidth = 1; }
-    else if (c == '<') { dwMathType = 26; dwPriority = 26; dwSymbolWidth = 1; }
-
-    // Two character symbols
-    if (sub.length() >= 2)
+    struct Operator
     {
-        std::string_view sub2 = sub.substr(0, 2);
-        if (sub2 == "<>") { dwMathType = 22; dwPriority = 22; dwSymbolWidth = 2; }
-        else if (sub2 == ">=") { dwMathType = 23; dwPriority = 23; dwSymbolWidth = 2; }
-        else if (sub2 == "=>") { dwMathType = 23; dwPriority = 23; dwSymbolWidth = 2; }
-        else if (sub2 == "<=") { dwMathType = 24; dwPriority = 24; dwSymbolWidth = 2; }
-        else if (sub2 == "=<") { dwMathType = 24; dwPriority = 24; dwSymbolWidth = 2; }
-        else if (sub2 == "%%") { dwMathType = 6; dwPriority = 3; dwSymbolWidth = 2; }
-        else if (sub2 == "&&") { dwMathType = 31; dwPriority = 31; dwSymbolWidth = 2; }
-        else if (sub2 == "||") { dwMathType = 32; dwPriority = 32; dwSymbolWidth = 2; }
-        else if (sub2 == "~~") { dwMathType = 33; dwPriority = 33; dwSymbolWidth = 2; }
-        else if (sub2 == "..") { dwMathType = 34; dwPriority = 34; dwSymbolWidth = 2; }
-        else if (sub2 == ">>") { dwMathType = 11; dwPriority = 11; dwSymbolWidth = 2; }
-        else if (sub2 == "<<") { dwMathType = 12; dwPriority = 12; dwSymbolWidth = 2; }
-    }
+        DWORD type;
+        DWORD priority;
+        DWORD width;
+    };
 
-    // Word symbols
-    if (sub.length() >= 4 && EqualsAsciiInsensitive(sub.substr(0, 4), " OR ")) { dwMathType = 42; dwPriority = 42; dwSymbolWidth = 4; }
-    if (sub.length() >= 4 && EqualsAsciiInsensitive(sub.substr(0, 4), "NOT ")) { dwMathType = 43; dwPriority = 43; dwSymbolWidth = 4; }
-    if (sub.length() >= 5 && EqualsAsciiInsensitive(sub.substr(0, 5), " AND ")) { dwMathType = 41; dwPriority = 41; dwSymbolWidth = 5; }
-    if (sub.length() >= 5 && EqualsAsciiInsensitive(sub.substr(0, 5), " XOR ")) { dwMathType = 33; dwPriority = 44; dwSymbolWidth = 5; }
-    if (sub.length() >= 5 && EqualsAsciiInsensitive(sub.substr(0, 5), " DIV ")) { dwMathType = 3; dwPriority = 3; dwSymbolWidth = 5; }
-    if (sub.length() >= 5 && EqualsAsciiInsensitive(sub.substr(0, 5), " MOD ")) { dwMathType = 6; dwPriority = 3; dwSymbolWidth = 5; }
+    const char first = svText[dwSP];
+    const char next = svText.size() - dwSP > 1u ? svText[static_cast<std::size_t>(dwSP) + 1] : '\0';
+    const Operator op = [&]() -> Operator {
+        switch (first)
+        {
+        case '^': return {1, 1, 1};
+        case '/': return {3, 2, 1};
+        case '*': return {2, 3, 1};
+        case '+': return {4, 5, 1};
+        case '-': return {5, 4, 1};
+        case '=':
+            if (next == '>') return {23, 23, 2};
+            if (next == '<') return {24, 24, 2};
+            return {27, 27, 1};
+        case '>':
+            if (next == '=') return {23, 23, 2};
+            if (next == '>') return {11, 11, 2};
+            return {25, 25, 1};
+        case '<':
+            if (next == '>') return {22, 22, 2};
+            if (next == '=') return {24, 24, 2};
+            if (next == '<') return {12, 12, 2};
+            return {26, 26, 1};
+        case '%': return next == '%' ? Operator{6, 3, 2} : Operator{};
+        case '&': return next == '&' ? Operator{31, 31, 2} : Operator{};
+        case '|': return next == '|' ? Operator{32, 32, 2} : Operator{};
+        case '~': return next == '~' ? Operator{33, 33, 2} : Operator{};
+        case '.': return next == '.' ? Operator{34, 34, 2} : Operator{};
+        case 'N': case 'n':
+            if (ToUpperAscii(next) == 'O' &&
+                EqualsAsciiInsensitive(svText.substr(dwSP, 4), "NOT ")) return {43, 43, 4};
+            break;
+        case ' ':
+            switch (ToUpperAscii(next))
+            {
+            case 'O':
+                if (EqualsAsciiInsensitive(svText.substr(dwSP, 4), " OR ")) return {42, 42, 4};
+                break;
+            case 'A':
+                if (EqualsAsciiInsensitive(svText.substr(dwSP, 5), " AND ")) return {41, 41, 5};
+                break;
+            case 'X':
+                if (EqualsAsciiInsensitive(svText.substr(dwSP, 5), " XOR ")) return {33, 44, 5};
+                break;
+            case 'D':
+                if (EqualsAsciiInsensitive(svText.substr(dwSP, 5), " DIV ")) return {3, 3, 5};
+                break;
+            case 'M':
+                if (EqualsAsciiInsensitive(svText.substr(dwSP, 5), " MOD ")) return {6, 3, 5};
+                break;
+            }
+            break;
+        }
+        return {};
+    }();
 
-    if (dwMathType > 0)
-    {
-        if (pdwMathType) *pdwMathType = dwMathType;
-        if (pdwPriority) *pdwPriority = dwPriority;
-        if (pdwSymbolWidth) *pdwSymbolWidth = dwSymbolWidth;
-        return true;
-    }
-    return false;
+    if (op.width == 0) return false;
+    if (pdwMathType) *pdwMathType = op.type;
+    if (pdwPriority) *pdwPriority = op.priority;
+    if (pdwSymbolWidth) *pdwSymbolWidth = op.width;
+    return true;
 }
 
 bool CExpressionParser::ParseExpression(CStatement* pStatement, CStr* pExpression) const

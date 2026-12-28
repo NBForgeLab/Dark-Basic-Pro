@@ -276,7 +276,7 @@ void CEXEBlock::Clear(void)
 	SafeDeleteArray(m_pRefRelEndArray);
 
 	// Release MCB Data 9leeadd - 090305 - DEP release)
-	VirtualFree ( m_pMachineCodeBlock, 0, MEM_DECOMMIT | MEM_RELEASE );
+	if (m_pMachineCodeBlock) VirtualFree(m_pMachineCodeBlock, 0, MEM_RELEASE);
 	m_pMachineCodeBlock = nullptr;
 
 	// Release Runtime Error Strings Database
@@ -319,6 +319,7 @@ void CEXEBlock::Clear(void)
 	m_dwNumberOfDLLs=0;
 	m_dwNumberOfReferences=0;
 	m_dwSizeOfMCB=0;
+	m_dwStartOfMiniMC=0;
 	m_dwNumberOfCommands=0;
 	m_dwNumberOfStrings=0;
 	m_dwNumberOfRuntimeErrorStrings=0;

@@ -11,15 +11,18 @@ else
           dim y(8)
         endwhile
       endif
+    endcase
     case 2
       x = a#
+    endcase
     case 3
       r = F(b)
+    endcase
   endselect
 endif
 select n
   case 1
-    if (a < a#) or ((b >= i) and (c == c))
+    if (a < a#) or ((b >= i) and (c = c))
       if (j# > i#) and (i > k#)
         for i = 1 to 8
           for c = 1 to 20
@@ -32,7 +35,7 @@ select n
             a = x#
           endwhile
         else
-          while n == c#
+          while n = c#
             gosub S0
           endwhile
         endif
@@ -50,6 +53,7 @@ select n
         r = F(b)
       endif
     endif
+  endcase
 endselect
 r = F(a)
 i = 8 / i# + c - z# * c

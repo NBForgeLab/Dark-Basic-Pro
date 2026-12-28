@@ -2,17 +2,20 @@ for a = 1 to 19
   select b
     case 1
       gosub S0
+    endcase
     case 2
       while n <> n#
         r = F(y)
       endwhile
+    endcase
     case 3
       gosub S1
+    endcase
   endselect
 next a
 j$ = "250"
 dim y(9)
-while (j == z) or (c# > y#)
+while (j = z) or (c# > y#)
   while (n <> j#) or (x# > c)
     exit
   endwhile

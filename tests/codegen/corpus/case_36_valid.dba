@@ -1,8 +1,9 @@
 select j
   case 1
     dim b(8)
+  endcase
 endselect
-if (a# >= n) or (c# == y)
+if (a# >= n) or (c# = y)
   gosub S3
 else
   dim j(11)

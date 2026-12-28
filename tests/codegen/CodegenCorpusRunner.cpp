@@ -146,6 +146,7 @@ int main(int argc, char** argv) {
     }
     if (ok && reported) {
         outcome = "REJECTED";
+        reason = snap.errorMessage.empty() ? snap.parserErrorMessage : snap.errorMessage;
     }
 
     // Flush the logger BEFORE emitting the result line so that, under piped

@@ -6,7 +6,7 @@ endwhile
 while (z > j#) or (x# >= a)
   z = k#
 endwhile
-if ((b < x) or (b# == b)) and (k# < y)
+if ((b < x) or (b# = b)) and (k# < y)
   k$ = "438"
 else
   dim i(10)

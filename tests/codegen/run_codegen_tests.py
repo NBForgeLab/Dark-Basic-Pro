@@ -35,7 +35,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
-DEFAULT_EXE = r"D:\GitHub-repo\FPC Creator Repos\Dark-Basic-Pro\out\build\windows-x64-debug\bin\Debug\dbp_tests.exe"
+DEFAULT_EXE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..",
+    "out", "build", "windows-x64-debug", "bin", "Debug", "dbp_tests.exe"))
 CRASH_MARKERS = ("Unhandled crash detected", "Exception Code", "[CRITICAL]", "stack overflow",
                 "ACCESS VIOLATION", "0xc0000005", "0xc00000fd", "0xC0000005", "0xC00000FD")
 GTEST_TIMEOUT = 120  # seconds per case
@@ -46,9 +47,10 @@ STATUS_ORDER = ("PASS", "FAIL", "CRASH", "TIMEOUT", "ERROR")
 
 def list_tests(exe):
     """Return a list of fully-qualified gtest case names for the codegen suites."""
-    out = subprocess.run([exe, "--gtest_list_tests"], capture_output=True, text=True,
+    out = subprocess.run([exe, "--gtest_list_tests"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                          timeout=120, env={**os.environ, "HTTP_PROXY": "", "HTTPS_PROXY": "",
                                             "http_proxy": "", "https_proxy": ""})
+    out.check_returncode()
     raw = out.stdout
     suites = []
     current_suite = None
@@ -67,18 +69,24 @@ def list_tests(exe):
                 suites.append(f"{current_suite}.{test_name}")
     # Keep only the suites we care about for the codegen report.
     keep = [s for s in suites if any(k in s for k in
-            ("Codegen", "CodeGenerationSession", "ASTCodeGen"))]
+            ("Codegen", "CodeGenerationSession", "ASTCodeGen", "UdtArrayStringWidth"))]
     return keep
 
 
 def run_one(exe, name):
     """Run a single test case in its own process; classify the outcome."""
-    tmp_json = tempfile.mktemp(suffix=".json")
+    with tempfile.TemporaryDirectory(prefix="dbp-codegen-") as work:
+        return _run_one(os.path.abspath(exe), name, work)
+
+
+def _run_one(exe, name, work):
+    tmp_json = os.path.join(work, "result.json")
     env = {**os.environ, "HTTP_PROXY": "", "HTTPS_PROXY": "", "http_proxy": "", "https_proxy": ""}
+    env.pop("DBP_UPDATE_GOLDENS", None)
     cmd = [exe, f"--gtest_filter={name}", f"--gtest_output=json:{tmp_json}"]
     started = time.time()
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=GTEST_TIMEOUT, env=env)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GTEST_TIMEOUT, env=env, cwd=work)
         elapsed = time.time() - started
         rc = proc.returncode
         combined = proc.stdout + "\n" + proc.stderr
@@ -90,63 +98,34 @@ def run_one(exe, name):
         return {"name": name, "status": "ERROR", "returncode": -2,
                 "elapsed": time.time() - started, "summary": str(e), "detail": ""}
 
-    finished = "[==========] Running" in combined and "[==========]" in combined
-    crash = any(m in combined for m in CRASH_MARKERS)
+    # A zero process exit also occurs for an empty filter or a skipped test.
+    # Require a complete machine-readable result for the exact requested case.
+    try:
+        with open(tmp_json, encoding="utf-8") as fh:
+            data = json.load(fh)
+        cases = [(suite["name"], tc) for suite in data["testsuites"]
+                 for tc in suite["testsuite"]]
+        finished = True
+    except (OSError, ValueError, KeyError, TypeError):
+        cases = []
+        finished = False
 
-    passed = failed = 0
-    m = re.search(r"\[  PASSED  \]\s+(\d+)", combined)
-    if m:
-        passed = int(m.group(1))
-    m = re.search(r"\[  FAILED  \]\s+(\d+)", combined)
-    if m:
-        failed = int(m.group(1))
-
-    json_verdict = None
-    if os.path.exists(tmp_json):
-        try:
-            with open(tmp_json, "r", encoding="utf-8", errors="replace") as fh:
-                data = json.load(fh)
-            for suite in data.get("testsuites", []):
-                for tc in suite.get("testsuite", []):
-                    if tc.get("status") == "RUN":
-                        json_verdict = tc.get("result", "UNKNOWN")
-                        break
-        except Exception:
-            json_verdict = None
-        try:
-            os.remove(tmp_json)
-        except OSError:
-            pass
-
-    if crash:
-        status = "CRASH"
-        summary = "compiler crashed during emission"
-        detail = ""
-        for marker in CRASH_MARKERS:
-            idx = combined.find(marker)
-            if idx != -1:
-                detail = combined[idx:idx + 240].replace("\n", " ")
-                break
-    elif rc == 0 and failed == 0 and (finished or json_verdict == "COMPLETED"):
-        status = "PASS"
-        summary = f"passed ({passed} assertion group)"
-        detail = ""
-    elif rc != 0 and failed > 0:
-        status = "FAIL"
-        summary = f"{failed} assertion(s) failed"
-        for ln in combined.splitlines():
-            if "[  FAILED  ]" in ln or "Failure" in ln or "Expected" in ln:
-                detail = ln.strip()[:300]
-                if detail:
-                    break
-    elif not finished and rc != 0:
-        status = "CRASH"
-        summary = "process aborted without gtest summary"
-        detail = combined[-300:].replace("\n", " ")
+    if not finished:
+        status = "CRASH" if rc else "ERROR"
+        summary = "missing or invalid gtest report"
+    elif len(cases) != 1 or data.get("tests") != 1:
+        status, summary = "ERROR", "expected exactly one gtest case"
     else:
-        status = "FAIL" if failed else ("PASS" if rc == 0 else "ERROR")
-        summary = f"returncode={rc}, passed={passed}, failed={failed}"
-        detail = ""
+        suite, case = cases[0]
+        if f"{suite}.{case.get('name')}" != name:
+            status, summary = "ERROR", "unexpected test identity"
+        elif rc or data.get("failures") or data.get("errors") or case.get("failures"):
+            status, summary = "FAIL", f"gtest failure (exit {rc})"
+        elif case.get("status") != "RUN" or case.get("result") != "COMPLETED":
+            status, summary = "ERROR", "case did not complete"
+        else:
+            status, summary = "PASS", "one completed test"
+    detail = "" if status == "PASS" else combined[-600:]
 
     return {"name": name, "status": status, "returncode": rc,
             "elapsed": round(elapsed, 2), "summary": summary, "detail": detail}
@@ -160,20 +139,26 @@ def load_corpus_kinds(corpus_dir):
     defect) from "a malformed program was rejected" (the desired outcome) — both
     previously collapsed into a single, meaningless PASS/FAIL count.
     """
-    kinds = {}
     manifest = os.path.join(corpus_dir, "manifest.json")
-    if not os.path.exists(manifest):
-        return kinds
-    try:
-        with open(manifest, "r", encoding="utf-8", errors="replace") as fh:
-            data = json.load(fh)
-        for entry in data.get("files", []):
-            stem = os.path.splitext(os.path.basename(entry.get("file", "")))[0]
-            if stem:
-                kinds[stem] = entry.get("kind", "unknown")
-    except Exception:
-        pass
-    return kinds
+    with open(manifest, encoding="utf-8") as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+        raise ValueError("manifest must contain a files array")
+    kinds = {}
+    for entry in data["files"]:
+        if not isinstance(entry, dict) or entry.get("kind") not in ("valid", "mutant"):
+            raise ValueError(f"invalid corpus entry {entry!r}")
+        name = entry.get("file")
+        if not isinstance(name, str) or not name.endswith(".dba") or os.path.basename(name) != name:
+            raise ValueError(f"invalid corpus filename {name!r}")
+        if name in kinds:
+            raise ValueError(f"duplicate manifest entry {name!r}")
+        kinds[name] = entry["kind"]
+    actual = {f.name for f in os.scandir(corpus_dir) if f.is_file() and f.name.endswith(".dba")}
+    if not actual or actual != kinds.keys():
+        raise ValueError(f"missing files {sorted(kinds.keys() - actual)}, "
+                         f"unlisted files {sorted(actual - kinds.keys())}")
+    return {os.path.splitext(name)[0]: kind for name, kind in kinds.items()}
 
 
 def classify_corpus(outcome, kind):
@@ -189,6 +174,8 @@ def classify_corpus(outcome, kind):
       mutant + CLEAN     -> PASS  (the mutation happened to be benign)
       mutant + VIOLATION -> FAIL  (broken output contract)
     """
+    if kind not in ("valid", "mutant") or outcome not in ("CLEAN", "REJECTED", "VIOLATION"):
+        return "ERROR"
     if outcome == "VIOLATION":
         return "FAIL"
     if kind == "valid":
@@ -202,7 +189,7 @@ def run_corpus_one(runner_exe, path, kind="unknown"):
     env = {**os.environ, "HTTP_PROXY": "", "HTTPS_PROXY": "", "http_proxy": "", "https_proxy": ""}
     started = time.time()
     try:
-        proc = subprocess.run([runner_exe, path], capture_output=True, text=True,
+        proc = subprocess.run([runner_exe, path], capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=CORPUS_TIMEOUT, env=env)
         elapsed = time.time() - started
         rc = proc.returncode
@@ -220,29 +207,24 @@ def run_corpus_one(runner_exe, path, kind="unknown"):
     # The runner prints one JSON line on success; a crash yields no JSON. spdlog
     # trace lines may interleave, so locate the result line rather than assume it
     # is last.
-    record = None
+    records = []
     if out:
         for line in out.splitlines():
             line = line.strip()
             if line.startswith("{") and "status" in line:
                 try:
-                    record = json.loads(line)
-                    break
-                except Exception:
-                    # Fallback: the JSON may be malformed (e.g. an unescaped
-                    # backslash in a Windows path). Recover the fields we need by
-                    # regex so the case is still classified correctly.
-                    m = re.search(r'"outcome"\s*:\s*"(CLEAN|REJECTED|VIOLATION)"', line)
-                    s = re.search(r'"status"\s*:\s*"(PASS|FAIL|ERROR)"', line)
-                    if m or s:
-                        record = {"outcome": m.group(1) if m else "UNKNOWN",
-                                  "status": s.group(1) if s else "",
-                                  "error": "", "stage": "", "bytes": 0}
-                        break
+                    candidate = json.loads(line)
+                    if isinstance(candidate, dict) and "status" in candidate:
+                        records.append(candidate)
+                except json.JSONDecodeError:
+                    continue
 
-    if record and isinstance(record, dict):
+    if len(records) == 1 and records[0].get("file") == path:
+        record = records[0]
         outcome = record.get("outcome", "UNKNOWN")
         status = classify_corpus(outcome, kind)
+        if status == "PASS" and (rc or record.get("status") != "PASS"):
+            status = "FAIL"
         summary = record.get("error") or {
             "CLEAN": "compiled cleanly",
             "REJECTED": "rejected with a diagnostic",
@@ -253,6 +235,10 @@ def run_corpus_one(runner_exe, path, kind="unknown"):
                        + (record.get("error") or "no diagnostic captured"))
         detail = (f"outcome={outcome} stage={record.get('stage','')} "
                   f"bytes={record.get('bytes',0)}")
+    elif records:
+        status, outcome = "ERROR", "UNKNOWN"
+        summary = "expected one result for the requested corpus file"
+        detail = str([r.get("file") for r in records])[:600]
     else:
         # The runner's contract is to print exactly one result line whenever it
         # completes. Reaching here therefore means the process died before
@@ -314,7 +300,7 @@ def run_corpus_mode(args):
 
     os.makedirs(corpus_dir, exist_ok=True)
     existing = [f for f in os.listdir(corpus_dir) if f.endswith(".dba")]
-    if args.regenerate or not existing:
+    if args.regenerate or (not existing and not os.path.exists(os.path.join(corpus_dir, "manifest.json"))):
         if not os.path.exists(seed_gen):
             print(f"[!] Seed generator not found: {seed_gen}", file=sys.stderr)
             sys.exit(2)
@@ -337,10 +323,11 @@ def run_corpus_mode(args):
 
     # Resolve each input's intended kind BEFORE running, so every result carries
     # it and the verdict is meaningful.
-    kinds = load_corpus_kinds(corpus_dir)
-    if not kinds:
-        print("[!] No manifest.json kind data found; verdicts will be "
-              "'unknown' (valid/mutant cannot be distinguished).", file=sys.stderr)
+    try:
+        kinds = load_corpus_kinds(corpus_dir)
+    except (ValueError, OSError) as exc:
+        print(f"[!] Cannot validate corpus manifest: {exc}", file=sys.stderr)
+        sys.exit(2)
 
     results = []
     done = 0
@@ -506,8 +493,7 @@ th{{background:#161b22}}.sum{{display:flex;gap:1rem;margin:1rem 0}}
     print(f"  HTML report : {html_path}")
     print("=====================================================")
 
-    sys.exit(0 if counts.get("FAIL", 0) == 0 and counts.get("CRASH", 0) == 0
-             and counts.get("ERROR", 0) == 0 else 1)
+    sys.exit(0 if results and all(r["status"] == "PASS" for r in results) else 1)
 
 
 def main():

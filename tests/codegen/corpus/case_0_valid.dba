@@ -5,31 +5,41 @@ gosub S2
 select k
   case 1
     a = c * x#
+  endcase
   case 2
     gosub S2
+  endcase
   case 3
     select z
       case 1
         select c
           case 1
             j = a
+          endcase
           case 2
             select y
               case 1
                 for k = 1 to 3
                   dim n(4)
                 next k
+              endcase
               case 2
                 r = F(x)
+              endcase
             endselect
+          endcase
           case 3
             dim j(4)
+          endcase
         endselect
+      endcase
       case 2
         while z# >= z#
           x$ = "818"
         endwhile
+      endcase
     endselect
+  endcase
 endselect
 j$ = "919"
 for b = 1 to 6

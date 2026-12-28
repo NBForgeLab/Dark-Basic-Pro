@@ -3,12 +3,15 @@ select n
     select n
       case 1
         x = z
+      endcase
       case 2
         gosub S3
+      endcase
     endselect
+  endcase
 endselect
-if (j < z) or ((b < k) and (y# == k))
-  if (a# >= k) or (z# == i)
+if (j < z) or ((b < k) and (y# = k))
+  if (a# >= k) or (z# = i)
     dim j(17)
   else
     for y = 1 to 15
@@ -16,7 +19,7 @@ if (j < z) or ((b < k) and (y# == k))
     next y
   endif
 else
-  while b# == a#
+  while b# = a#
     dim x(14)
   endwhile
 endif

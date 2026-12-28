@@ -7,23 +7,28 @@ endif
 select y
   case 1
     dim x(15)
+  endcase
   case 2
     for x = 1 to 9
       gosub S2
     next x
+  endcase
   case 3
-    if ((i# < z) and (i == b#)) and ((j <> j#) and (b > c))
+    if ((i# < z) and (i = b#)) and ((j <> j#) and (b > c))
       select n
         case 1
           while n# < x#
             z = x
           endwhile
+        endcase
         case 2
           gosub S1
+        endcase
       endselect
     else
       dim k(8)
     endif
+  endcase
 endselect
 while (n# <= z#) or (y# <= z)
   gosub S3

@@ -10,6 +10,7 @@ if c > k#
     select b
       case 1
         a$ = "121"
+      endcase
     endselect
   endif
 else

@@ -1,5 +1,5 @@
 c$ = "353"
-while (c# == j#) and (c# < n#)
+while (c# = j#) and (c# < n#)
   for i = 1 to 13
     r = F(x)
   next i

@@ -6,15 +6,15 @@
 // intended behaviour change.
 //
 //   O1  no unresolved leap placeholders survive emission
-//   O2  no operand slot is left unpatched after relocation
+//   O2  each operand has a complete serialized relocation
 //   O3  every relative branch target lands inside the emitted program
 //   O4  reference slots are in range and do not overlap
 //   O5  the machine-code buffer canary after the program is untouched
 //   O6  emission is deterministic across repeated runs
 //   O7  compiling a program twice in the same process yields identical output
 //   O8  generated code contains no long runs of the 0xC3 fill byte
-//   O9  the emitted program ends with a terminator, not mid-instruction junk
-//   O10 the DBM listing and the byte stream agree on instruction count
+//   O9  the generated x64 epilogue restores saved registers and returns
+//   O10 the DBM listing and machine code agree on entry and return
 
 #include <gtest/gtest.h>
 
@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "DBPLogger.h"
+#include "ReferenceTracker.h"
 #include "codegen/CodegenHarness.h"
 
 namespace fs = std::filesystem;
@@ -58,19 +59,6 @@ std::vector<fs::path> CollectGoldenCases()
     return cases;
 }
 
-// Reads a little-endian integer of `width` bytes out of a byte vector.
-std::uint64_t ReadSlot(const std::vector<std::uint8_t>& data, std::uint32_t offset,
-                       std::uint32_t width)
-{
-    std::uint64_t value = 0;
-    for (std::uint32_t i = 0; i < width; ++i) {
-        if (offset + i < data.size()) {
-            value |= static_cast<std::uint64_t>(data[offset + i]) << (8 * i);
-        }
-    }
-    return value;
-}
-
 class CodegenOracleTest : public ::testing::TestWithParam<fs::path> {
 protected:
     static void SetUpTestSuite()
@@ -90,7 +78,10 @@ protected:
 TEST_P(CodegenOracleTest, NoUnresolvedLeapPlaceholders)
 {
     const std::string caseName = GetParam().stem().string();
-    const Snapshot snapshot = CompileSnippet(ReadFile(GetParam()));
+    const auto source = ReadFile(GetParam());
+    ASSERT_FALSE(source.empty());
+    const Snapshot snapshot = CompileSnippet(source);
+    ASSERT_TRUE(snapshot.compiledCleanly()) << snapshot.stage << snapshot.errorMessage;
 
     for (const auto& ref : snapshot.refs) {
         // A genuine immediate zero is possible, but a *branch* placeholder is
@@ -105,72 +96,59 @@ TEST_P(CodegenOracleTest, NoUnresolvedLeapPlaceholders)
 }
 
 // ---------------------------------------------------------------------------
-// O2 — CASMWriter::CreateASMMiddleCore() writes 0xFF into every operand slot
-// (ASMWriter.cpp:857) and UpdateMCBRefData() overwrites them. Any slot still
-// filled with 0xFF after relocation means a reference was never resolved.
-// ---------------------------------------------------------------------------
-TEST_P(CodegenOracleTest, NoUnpatchedOperandSlotsAfterRelocation)
+// O2: UpdateMCBRefData serializes fixups. Only CEXEBlock::RunProgram writes
+// runtime addresses, so pre-link 0xff bytes do not indicate unresolved symbols.
+TEST_P(CodegenOracleTest, EveryOperandHasAResolvedRelocation)
 {
-    const std::string caseName = GetParam().stem().string();
-    const Snapshot snapshot = CompileSnippet(ReadFile(GetParam()));
-
-    ASSERT_TRUE(snapshot.relocated)
-        << caseName << ": relocation did not run (stage=" << snapshot.stage
-        << ", error=" << (snapshot.hasError ? snapshot.errorMessage : std::string("none"))
-        << ")";
-    ASSERT_FALSE(snapshot.relocatedBytes.empty()) << caseName << ": no relocated bytes";
-
-    for (const auto& ref : snapshot.refs) {
-        if (ref.offset + ref.slotBytes > snapshot.relocatedBytes.size()) {
-            continue; // reported by O4 instead
+    const auto source = ReadFile(GetParam());
+    ASSERT_FALSE(source.empty());
+    const Snapshot snapshot = CompileSnippet(source);
+    ASSERT_TRUE(snapshot.compiledCleanly()) << snapshot.stage << snapshot.errorMessage;
+    for (size_t i = 0; i < snapshot.refs.size(); ++i) {
+        const auto& ref = snapshot.refs[i];
+        SCOPED_TRACE(ref.label);
+        const auto parsed = ParseReferenceLabel(ref.label);
+        ASSERT_TRUE(parsed);
+        const auto& fixup = snapshot.relocations[i];
+        ASSERT_TRUE(ref.symbolOffset.has_value());
+        EXPECT_EQ(fixup.index, *ref.symbolOffset);
+        EXPECT_EQ(fixup.offset, ref.offset);
+        EXPECT_EQ(fixup.width, ref.slotBytes);
+        EXPECT_EQ(fixup.relEnd, ref.relEnd);
+        EXPECT_EQ(fixup.kind, static_cast<std::uint32_t>(parsed->kind));
+        switch (parsed->kind) {
+        case ReferenceKind::Variable:
+            EXPECT_LT(fixup.index, snapshot.varSpaceSize);
+            break;
+        case ReferenceKind::CodeLabel:
+            EXPECT_LT(fixup.index, snapshot.bytes.size());
+            break;
+        case ReferenceKind::DataLabel:
+            EXPECT_LE(fixup.index, UINT32_MAX);
+            break;
+        default:
+            EXPECT_EQ(fixup.index, parsed->index);
         }
-        bool allOnes = true;
-        for (std::uint32_t i = 0; i < ref.slotBytes; ++i) {
-            if (snapshot.relocatedBytes[ref.offset + i] != 0xFF) {
-                allOnes = false;
-                break;
-            }
-        }
-        EXPECT_FALSE(allOnes)
-            << caseName << ": reference at MCB+" << ref.offset << " (label '" << ref.label
-            << "', " << ref.slotBytes << " bytes) is still 0xFF-filled after relocation — "
-               "the symbol was never resolved.";
     }
 }
 
-// ---------------------------------------------------------------------------
-// O3 — Resolve every 4-byte relative slot and check the target stays inside
-// the program. An out-of-range target means the branch will jump into the
-// 0xC3 fill or beyond the allocated code region.
-// ---------------------------------------------------------------------------
+// O3 uses resolved code offsets, never RIP-relative data or immediate slots.
 TEST_P(CodegenOracleTest, RelativeBranchTargetsStayInsideProgram)
 {
-    const std::string caseName = GetParam().stem().string();
-    const Snapshot snapshot = CompileSnippet(ReadFile(GetParam()));
-
-    if (!snapshot.relocated || snapshot.relocatedBytes.empty()) {
-        GTEST_SKIP() << caseName << ": no relocated output";
-    }
-
-    const std::uint64_t programSize = snapshot.relocatedBytes.size();
-    for (const auto& ref : snapshot.refs) {
-        if (ref.slotBytes != 4) {
+    const auto source = ReadFile(GetParam());
+    ASSERT_FALSE(source.empty());
+    const Snapshot snapshot = CompileSnippet(source);
+    ASSERT_TRUE(snapshot.compiledCleanly()) << snapshot.stage << snapshot.errorMessage;
+    for (const auto& fixup : snapshot.relocations) {
+        if (fixup.kind != static_cast<std::uint32_t>(ReferenceKind::CodeLabel))
             continue;
-        }
-        if (ref.offset + 4 > snapshot.relocatedBytes.size()) {
-            continue;
-        }
-        const std::uint64_t raw = ReadSlot(snapshot.relocatedBytes, ref.offset, 4);
-        const auto displacement = static_cast<std::int64_t>(static_cast<std::int32_t>(raw));
-        const std::uint32_t relEnd = ref.relEnd != 0 ? ref.relEnd : ref.offset + 4;
-        const std::int64_t target = static_cast<std::int64_t>(relEnd) + displacement;
-
-        EXPECT_GE(target, 0)
-            << caseName << ": branch at MCB+" << ref.offset << " targets negative offset "
-            << target;
-        EXPECT_LT(target, static_cast<std::int64_t>(programSize))
-            << caseName << ": branch at MCB+" << ref.offset << " targets " << target
-            << " but the program is only " << programSize << " bytes (label '" << ref.label << "')";
+        EXPECT_EQ(fixup.width, 4u);
+        const auto end = fixup.relEnd ? fixup.relEnd : fixup.offset + fixup.width;
+        EXPECT_LE(end, snapshot.bytes.size());
+        EXPECT_LT(fixup.index, snapshot.bytes.size());
+        const auto displacement = static_cast<std::int64_t>(fixup.index) - end;
+        EXPECT_GE(displacement, INT32_MIN);
+        EXPECT_LE(displacement, INT32_MAX);
     }
 }
 
@@ -181,7 +159,10 @@ TEST_P(CodegenOracleTest, RelativeBranchTargetsStayInsideProgram)
 TEST_P(CodegenOracleTest, ReferenceSlotsAreInRangeAndDisjoint)
 {
     const std::string caseName = GetParam().stem().string();
-    const Snapshot snapshot = CompileSnippet(ReadFile(GetParam()));
+    const auto source = ReadFile(GetParam());
+    ASSERT_FALSE(source.empty());
+    const Snapshot snapshot = CompileSnippet(source);
+    ASSERT_TRUE(snapshot.compiledCleanly()) << snapshot.stage << snapshot.errorMessage;
 
     std::vector<std::pair<std::uint32_t, std::uint32_t>> spans;
     for (const auto& ref : snapshot.refs) {
@@ -211,12 +192,16 @@ TEST_P(CodegenOracleTest, ReferenceSlotsAreInRangeAndDisjoint)
 TEST_P(CodegenOracleTest, MachineCodeBufferCanaryIsUntouched)
 {
     const std::string caseName = GetParam().stem().string();
-    const Snapshot snapshot = CompileSnippet(ReadFile(GetParam()));
+    const auto source = ReadFile(GetParam());
+    ASSERT_FALSE(source.empty());
+    const Snapshot snapshot = CompileSnippet(source);
+    ASSERT_TRUE(snapshot.compiledCleanly()) << snapshot.stage << snapshot.errorMessage;
 
-    EXPECT_LE(snapshot.bytes.size(), snapshot.capacity)
+    ASSERT_LE(snapshot.bytes.size(), snapshot.capacity)
         << caseName << ": emitted " << snapshot.bytes.size()
         << " bytes into a buffer of only " << snapshot.capacity;
 
+    ASSERT_EQ(snapshot.guardBytes.size(), 64u) << "Incomplete guard after " << caseName;
     for (std::size_t i = 0; i < snapshot.guardBytes.size(); ++i) {
         EXPECT_EQ(snapshot.guardBytes[i], 0xC3u)
             << caseName << ": canary byte " << i << " after the emitted program is 0x"
@@ -239,6 +224,9 @@ TEST_P(CodegenOracleTest, EmissionIsDeterministic)
     const Snapshot second = CompileSnippet(source);
     const Snapshot third = CompileSnippet(source);
 
+    ASSERT_TRUE(first.compiledCleanly());
+    ASSERT_TRUE(second.compiledCleanly());
+    ASSERT_TRUE(third.compiledCleanly());
     const std::string a = Fingerprint(first);
     const std::string b = Fingerprint(second);
     const std::string c = Fingerprint(third);
@@ -267,6 +255,9 @@ TEST(CodegenOracleGlobalState, InterleavedCompilationDoesNotLeakState)
     const Snapshot b1 = CompileSnippet(programB);
     const Snapshot a2 = CompileSnippet(programA);
 
+    ASSERT_TRUE(a1.compiledCleanly());
+    ASSERT_TRUE(b1.compiledCleanly());
+    ASSERT_TRUE(a2.compiledCleanly());
     EXPECT_EQ(Fingerprint(a1), Fingerprint(a2))
         << "compiling an unrelated program changed program A's output — global "
            "compiler state leaked between compilations";
@@ -285,18 +276,21 @@ TEST(CodegenOracleGlobalState, InterleavedCompilationDoesNotLeakState)
 TEST_P(CodegenOracleTest, NoLongRunsOfFillBytesInsideProgram)
 {
     const std::string caseName = GetParam().stem().string();
-    const Snapshot snapshot = CompileSnippet(ReadFile(GetParam()));
+    const auto source = ReadFile(GetParam());
+    ASSERT_FALSE(source.empty());
+    const Snapshot snapshot = CompileSnippet(source);
+    ASSERT_TRUE(snapshot.compiledCleanly()) << snapshot.stage << snapshot.errorMessage;
 
     std::uint32_t run = 0;
     std::uint32_t worst = 0;
     std::size_t worstAt = 0;
     for (std::size_t i = 0; i < snapshot.bytes.size(); ++i) {
         if (snapshot.bytes[i] == 0xC3) {
-            if (run == 0) {
-                worstAt = i;
-            }
             ++run;
-            worst = std::max(worst, run);
+            if (run > worst) {
+                worst = run;
+                worstAt = i + 1 - run;
+            }
         } else {
             run = 0;
         }
@@ -308,16 +302,24 @@ TEST_P(CodegenOracleTest, NoLongRunsOfFillBytesInsideProgram)
 }
 
 // ---------------------------------------------------------------------------
-// O9 — The program must terminate. DBPro emits an explicit end-of-program
-// sequence; trailing bytes that are neither a RET/INT3 nor part of the last
-// instruction indicate truncated emission.
+// O9 — A bare 0xC3 is also the buffer fill byte. Check the x64 POP sequence
+// together with RET so an unfilled tail cannot masquerade as the epilogue.
 // ---------------------------------------------------------------------------
-TEST_P(CodegenOracleTest, ProgramEndsAtAnInstructionBoundary)
+TEST_P(CodegenOracleTest, RestoresRegistersAndReturnsAtProgramEnd)
 {
     const std::string caseName = GetParam().stem().string();
-    const Snapshot snapshot = CompileSnippet(ReadFile(GetParam()));
+    const auto source = ReadFile(GetParam());
+    ASSERT_FALSE(source.empty());
+    const Snapshot snapshot = CompileSnippet(source);
+    ASSERT_TRUE(snapshot.compiledCleanly()) << snapshot.stage << snapshot.errorMessage;
 
-    ASSERT_FALSE(snapshot.bytes.empty()) << caseName << ": nothing was emitted";
+    const std::vector<std::uint8_t> epilogue = {
+        0x41, 0x5f, 0x41, 0x5e, 0x41, 0x5d, 0x41, 0x5c, // R15 through R12
+        0x5e, 0x5f, 0x5d, 0x5b, 0xc3                     // RSI, RDI, RBP, RBX, RET
+    };
+    ASSERT_GE(snapshot.bytes.size(), epilogue.size());
+    EXPECT_TRUE(std::equal(epilogue.rbegin(), epilogue.rend(), snapshot.bytes.rbegin()))
+        << caseName << ": missing or truncated x64 epilogue";
 
     // Every recorded operand slot must be fully contained in the program; a
     // slot that straddles the end means the last instruction was cut short.
@@ -329,24 +331,35 @@ TEST_P(CodegenOracleTest, ProgramEndsAtAnInstructionBoundary)
 }
 
 // ---------------------------------------------------------------------------
-// O10 — The DBM listing is generated by the very same WriteASMLine() call that
-// emits the bytes, so a mismatch between the two means the listing and the
-// machine code have diverged.
+// O10 — DBM includes source annotations. Compare the first and last actual
+// instructions with their encodings independently of listing line counts.
 // ---------------------------------------------------------------------------
 TEST_P(CodegenOracleTest, ListingAndByteStreamAreConsistent)
 {
     const std::string caseName = GetParam().stem().string();
-    const Snapshot snapshot = CompileSnippet(ReadFile(GetParam()));
+    const auto source = ReadFile(GetParam());
+    ASSERT_FALSE(source.empty());
+    const Snapshot snapshot = CompileSnippet(source);
+    ASSERT_TRUE(snapshot.compiledCleanly()) << snapshot.stage << snapshot.errorMessage;
 
-    if (snapshot.bytes.empty()) {
-        EXPECT_TRUE(snapshot.listing.empty() || snapshot.instructionCount == 0)
-            << caseName << ": emitted " << snapshot.instructionCount
-            << " listing instructions but zero bytes";
-    } else {
-        EXPECT_GT(snapshot.instructionCount, 0u)
-            << caseName << ": emitted " << snapshot.bytes.size()
-            << " bytes but the listing records no instructions";
+    ASSERT_GT(snapshot.instructionCount, 0u);
+    std::istringstream lines(snapshot.listing);
+    std::string line, first, last;
+    while (std::getline(lines, line)) {
+        std::istringstream fields(line);
+        unsigned sourceLine;
+        std::string opcode, operand;
+        if (!(fields >> sourceLine >> opcode) || opcode == "LINE") continue;
+        if (first.empty()) {
+            fields >> operand;
+            first = opcode + " " + operand;
+        }
+        last = opcode;
     }
+    EXPECT_EQ(first, "PUSH RBX");
+    EXPECT_EQ(snapshot.bytes.front(), 0x53u);
+    EXPECT_EQ(last, "RET");
+    EXPECT_EQ(snapshot.bytes.back(), 0xc3u);
     EXPECT_LE(snapshot.refs.size(), snapshot.bytes.size() / 4 + 1)
         << caseName << ": more reference records than the program can physically hold";
 }

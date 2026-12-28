@@ -1,5 +1,5 @@
 if ((b >= z#) or (z# <> n#)) or ((j > y) or (k# > n))
-  if (b >= b#) or (y# == c)
+  if (b >= b#) or (y# = c)
     for n = 1 to 6
       exit
     next n
@@ -7,14 +7,17 @@ if ((b >= z#) or (z# <> n#)) or ((j > y) or (k# > n))
     select k
       case 1
         a$ = "545"
+      endcase
       case 2
-        while j# == i
+        while j# = i
           dim a(20)
         endwhile
+      endcase
       case 3
         while j# > j#
           r = F(x)
         endwhile
+      endcase
     endselect
   endif
 else

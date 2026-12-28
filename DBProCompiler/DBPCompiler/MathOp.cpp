@@ -1981,9 +1981,9 @@ bool CMathOp::FindHighestPres(CStr* pString, DWORD *dwPosition, DWORD *dwType, D
 
 bool CMathOp::CheckForSymbol(CStr* pString, DWORD dwSP, DWORD *dwMathType, DWORD *dwPriority, DWORD *dwSymbolWidth)
 {
-	if (!pString || !pString->GetStr()) return false;
+	if (!pString) return false;
 	static const CExpressionParser exprParser;
-	return exprParser.CheckForSymbol(pString->GetStr(), dwSP, dwMathType, dwPriority, dwSymbolWidth);
+	return exprParser.CheckForSymbol(pString->View(), dwSP, dwMathType, dwPriority, dwSymbolWidth);
 }
 
 bool CMathOp::ProduceNewTempToken(CStr* pTempVarToken, DWORD dwTypeMode)

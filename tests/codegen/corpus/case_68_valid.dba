@@ -3,13 +3,17 @@ select b
     select i
       case 1
         a$ = "117"
+      endcase
       case 2
         gosub S1
+      endcase
       case 3
         b$ = "540"
+      endcase
     endselect
+  endcase
 endselect
-if ((k# >= a#) or (b# <= y)) and ((y# > b) and (j == k#))
+if ((k# >= a#) or (b# <= y)) and ((y# > b) and (j = k#))
   dim c(12)
 else
   for z = 1 to 2

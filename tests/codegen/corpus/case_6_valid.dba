@@ -8,28 +8,37 @@ if ((x# > b#) and (c < b)) and (c# > i)
           select x
             case 1
               dim k(12)
+            endcase
             case 2
               select a
                 case 1
                   r = F(y)
+                endcase
                 case 2
-                  if y == b#
+                  if y = b#
                     for j = 1 to 20
                       dim b(15)
                     next j
                   else
                     r = F(c)
                   endif
+                endcase
               endselect
+            endcase
           endselect
+        endcase
         case 2
           gosub S1
+        endcase
       endselect
+    endcase
     case 2
       select x
         case 1
           dim z(18)
+        endcase
       endselect
+    endcase
     case 3
       select k
         case 1
@@ -44,7 +53,9 @@ if ((x# > b#) and (c < b)) and (c# > i)
                   endif
                 endwhile
               endwhile
+            endcase
           endselect
+        endcase
         case 2
           while a <= c#
             for n = 1 to 16
@@ -53,16 +64,21 @@ if ((x# > b#) and (c < b)) and (c# > i)
               next z
             next n
           endwhile
+        endcase
         case 3
           select k
             case 1
               gosub S3
+            endcase
             case 2
               while j# <= b#
                 x$ = "817"
               endwhile
+            endcase
           endselect
+        endcase
       endselect
+    endcase
   endselect
 else
   if (x >= k) or (c >= k)
@@ -74,6 +90,7 @@ endif
 select b
   case 1
     dim i(8)
+  endcase
   case 2
     if a# <= n#
       while k# > c
@@ -84,6 +101,7 @@ select b
         r = F(a)
       next y
     endif
+  endcase
 endselect
 for x = 1 to 9
   if (a >= c#) and (j > b#)
@@ -92,7 +110,7 @@ for x = 1 to 9
     i$ = "246"
   endif
 next x
-while (k# <= k) or (n == n)
+while (k# <= k) or (n = n)
   for j = 1 to 10
     for j = 1 to 13
       y$ = "452"

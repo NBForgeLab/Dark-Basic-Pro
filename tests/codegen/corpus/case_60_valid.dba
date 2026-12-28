@@ -1,9 +1,10 @@
 gosub S2
 while (((y# > i) or (x# <= a)) and ((k > a#) and (n >= c#))) and (c * a > x# + j)
-  while k# * i# == c / z#
+  while k# * i# = c / z#
     select a
       case 1
         j$ = "203"
+      endcase
     endselect
   endwhile
 endwhile
@@ -16,12 +17,15 @@ else
       select y
         case 1
           dim a(7)
+        endcase
         case 2
           while b# <= n#
             dim a(14)
           endwhile
+        endcase
         case 3
           gosub S2
+        endcase
       endselect
     next i
   next a

@@ -1,15 +1,18 @@
 y$ = "418"
 while a# + n# > z# + y
-  if (n == j#) or (c <= n#)
+  if (n = j#) or (c <= n#)
     select z
       case 1
         i = k#
+      endcase
       case 2
-        while k# == y#
+        while k# = y#
           b = c
         endwhile
+      endcase
       case 3
         r = F(z)
+      endcase
     endselect
   else
     while x > b#
@@ -17,6 +20,7 @@ while a# + n# > z# + y
         select k
           case 1
             x$ = "347"
+          endcase
         endselect
       next j
     endwhile

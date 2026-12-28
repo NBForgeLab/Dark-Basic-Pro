@@ -20,8 +20,9 @@ next y
 select j
   case 1
     a = (1 > k# / b)
+  endcase
   case 2
-    if (i == b#) or ((c# == k#) and (b == a))
+    if (i = b#) or ((c# = k#) and (b = a))
       select x
         case 1
           select k
@@ -29,24 +30,31 @@ select j
               select b
                 case 1
                   dim a(7)
+                endcase
                 case 2
                   select c
                     case 1
                       for j = 1 to 10
                         n$ = "121"
                       next j
+                    endcase
                   endselect
+                endcase
                 case 3
                   dim j(19)
+                endcase
               endselect
+            endcase
             case 2
               z$ = "878"
+            endcase
             case 3
               select n
                 case 1
                   select b
                     case 1
                       dim x(17)
+                    endcase
                     case 2
                       if c# < a
                         j = a
@@ -55,13 +63,19 @@ select j
                           dim b(9)
                         next b
                       endif
+                    endcase
                   endselect
+                endcase
                 case 2
                   dim i(19)
+                endcase
                 case 3
                   b$ = "703"
+                endcase
               endselect
+            endcase
           endselect
+        endcase
         case 2
           if n <= j#
             x = c#
@@ -83,20 +97,25 @@ select j
                         y$ = "516"
                       next n
                     next a
+                  endcase
                   case 2
                     for y = 1 to 11
                       j = y
                     next y
+                  endcase
                 endselect
               next j
             endif
           endif
+        endcase
       endselect
     else
       r = F(j)
     endif
+  endcase
   case 3
     gosub S0
+  endcase
 endselect
 while (x# < a) and (y < b#)
   a = z

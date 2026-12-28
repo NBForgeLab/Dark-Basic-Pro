@@ -24,7 +24,6 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
-#include <crtdbg.h>
 #endif
 
 #include "DBPLogger.h"
@@ -80,6 +79,16 @@ const char* const kSoakProgram =
     "  r = total\r\n"
     "return\r\n";
 
+Snapshot CompileSoakProgram()
+{
+    Options options;
+    options.pluginFiles.emplace_back("DBProTextDebug.dll"); // STR$
+    auto snapshot = CompileSnippet(kSoakProgram, options);
+    EXPECT_TRUE(snapshot.compiledCleanly())
+        << snapshot.stage << ": " << snapshot.errorMessage;
+    return snapshot;
+}
+
 class CodegenHeadlessTest : public ::testing::Test {
 protected:
     static void SetUpTestSuite()
@@ -91,47 +100,45 @@ protected:
 };
 
 // ---------------------------------------------------------------------------
-// Repeated compilation must not grow the CRT heap. The first few iterations
-// warm up lazily built caches (error database, string tables), so the
-// measurement starts after a warm-up phase.
-// ---------------------------------------------------------------------------
+TEST_F(CodegenHeadlessTest, SoakInputCompilesCleanly)
+{
+    const auto snapshot = CompileSoakProgram();
+    ASSERT_TRUE(snapshot.parsed) << snapshot.errorMessage;
+    ASSERT_TRUE(snapshot.emitted);
+    ASSERT_TRUE(snapshot.relocated) << snapshot.errorMessage;
+    EXPECT_FALSE(snapshot.hasError);
+}
+
+// _CrtMemCheckpoint is a no-op in Release. Walk live allocations on
+// the process heap instead; do no logging or allocation while it is locked.
+#ifdef _MSC_VER
+std::size_t LiveHeapBytes()
+{
+    HANDLE heap = GetProcessHeap();
+    if (!HeapLock(heap)) return 0;
+    PROCESS_HEAP_ENTRY entry{};
+    std::size_t total = 0;
+    while (HeapWalk(heap, &entry)) {
+        if (entry.wFlags & PROCESS_HEAP_ENTRY_BUSY) total += entry.cbData;
+    }
+    const DWORD status = GetLastError();
+    HeapUnlock(heap);
+    return status == ERROR_NO_MORE_ITEMS ? total : 0;
+}
+#endif
+
 TEST_F(CodegenHeadlessTest, RepeatedCompilationDoesNotLeakHeap)
 {
 #ifdef _MSC_VER
-    constexpr int kWarmup = 12;
-    constexpr int kMeasured = 80;
-
-    for (int i = 0; i < kWarmup; ++i) {
-        (void)CompileSnippet(kSoakProgram);
-    }
-
-    _CrtMemState before{};
-    _CrtMemState after{};
-    _CrtMemState delta{};
-    _CrtMemCheckpoint(&before);
-
-    for (int i = 0; i < kMeasured; ++i) {
-        const Snapshot snapshot = CompileSnippet(kSoakProgram);
-        ASSERT_TRUE(snapshot.emitted) << "iteration " << i << " failed to emit code";
-    }
-
-    _CrtMemCheckpoint(&after);
-    const int hasDelta = _CrtMemDifference(&delta, &before, &after);
-    if (hasDelta) {
-        const long net = static_cast<long>(delta.lSizes[1]) -
-                         static_cast<long>(delta.lSizes[2]);
-        // Fragmentation makes small deltas normal; anything that scales with
-        // the iteration count does not. 4 KB over 80 compiles is 52 bytes per
-        // compile — well under any real leak.
-        EXPECT_LT(net, 4096)
-            << "CRT heap grew by " << net << " bytes over " << kMeasured
-            << " compilations (" << (net / kMeasured) << " bytes per compile) — "
-               "the compiler leaks memory on each run.\n"
-            << "  allocations: " << delta.lCounts[1] << " normal blocks\n"
-            << "  frees:       " << delta.lCounts[2] << "\n";
-    }
+    for (int i = 0; i < 12; ++i) CompileSoakProgram();
+    const auto before = LiveHeapBytes();
+    ASSERT_GT(before, 0u);
+    for (int i = 0; i < 80; ++i) CompileSoakProgram();
+    const auto after = LiveHeapBytes();
+    ASSERT_GT(after, 0u);
+    EXPECT_LT(after, before + 4096u);
 #else
-    GTEST_SKIP() << "CRT heap accounting is MSVC-only";
+    GTEST_SKIP() << "HeapWalk requires Windows";
 #endif
 }
 
@@ -148,15 +155,17 @@ TEST_F(CodegenHeadlessTest, RepeatedCompilationDoesNotLeakHandles)
     constexpr int kMeasured = 60;
 
     for (int i = 0; i < kWarmup; ++i) {
-        (void)CompileSnippet(kSoakProgram);
+        (void)CompileSoakProgram();
     }
 
     const DWORD before = CurrentHandleCount();
     for (int i = 0; i < kMeasured; ++i) {
-        (void)CompileSnippet(kSoakProgram);
+        (void)CompileSoakProgram();
     }
     const DWORD after = CurrentHandleCount();
 
+    ASSERT_GT(before, 0u);
+    ASSERT_GT(after, 0u);
     EXPECT_LE(after, before + 8)
         << "handle count grew from " << before << " to " << after << " over "
         << kMeasured << " compilations — a kernel object is being leaked.";
@@ -176,17 +185,19 @@ TEST_F(CodegenHeadlessTest, WorkingSetStaysBoundedAcrossSoak)
     constexpr int kMeasured = 60;
 
     for (int i = 0; i < kWarmup; ++i) {
-        (void)CompileSnippet(kSoakProgram);
+        (void)CompileSoakProgram();
     }
 
     const std::size_t before = CurrentWorkingSetBytes();
     for (int i = 0; i < kMeasured; ++i) {
-        (void)CompileSnippet(kSoakProgram);
+        (void)CompileSoakProgram();
     }
     const std::size_t after = CurrentWorkingSetBytes();
 
     // 8 MB of slack absorbs allocator arena growth; a real per-compile leak
     // over 60 runs is far larger.
+    ASSERT_GT(before, 0u);
+    ASSERT_GT(after, 0u);
     EXPECT_LT(after, before + (8u * 1024u * 1024u))
         << "working set grew from " << (before / 1024) << " KB to " << (after / 1024)
         << " KB over " << kMeasured << " compilations.";
@@ -209,20 +220,24 @@ TEST_F(CodegenHeadlessTest, MixedProgramSoakRemainsStable)
         "select 2\r\n  case 1\r\n    r = 1\r\n  endcase\r\n  case default\r\n    r = 0\r\n  endcase\r\nendselect\r\nend\r\n",
         "s$ = \"x\" + \"y\"\r\nend\r\n",
         "gosub L\r\nend\r\n\r\nL:\r\n  a = 1\r\nreturn\r\n",
-        "r = F(2)\r\nend\r\n\r\nfunction F(n)\r\nendfunction n * 2\r\n",
+        "r = F(2)\r\nend\r\n\r\nfunction F(n)\r\n  result = n * 2\r\nendfunction result\r\n",
     };
 
     // Baseline fingerprints from a clean pass.
     std::vector<std::string> baseline;
     for (const auto& program : programs) {
-        baseline.push_back(Fingerprint(CompileSnippet(program)));
+        const auto snapshot = CompileSnippet(program);
+        ASSERT_TRUE(snapshot.parsed) << program << snapshot.errorMessage;
+        ASSERT_TRUE(snapshot.relocated) << program << snapshot.errorMessage;
+        ASSERT_FALSE(snapshot.hasError) << snapshot.errorMessage;
+        baseline.push_back(Fingerprint(snapshot));
     }
 
     // Soak: drive every program repeatedly, interleaved.
     for (int round = 0; round < 12; ++round) {
         for (const auto& program : programs) {
             const Snapshot snapshot = CompileSnippet(program);
-            ASSERT_TRUE(snapshot.emitted)
+            ASSERT_TRUE(snapshot.parsed && snapshot.emitted && snapshot.relocated && !snapshot.hasError)
                 << "round " << round << " failed to emit for: " << program;
         }
     }
@@ -265,13 +280,13 @@ TEST_F(CodegenHeadlessTest, CompilationTimeIsSane)
 {
     // Warm up.
     for (int i = 0; i < 5; ++i) {
-        (void)CompileSnippet(kSoakProgram);
+        (void)CompileSoakProgram();
     }
 
     double total = 0.0;
     constexpr int kRuns = 20;
     for (int i = 0; i < kRuns; ++i) {
-        total += CompileSnippet(kSoakProgram).elapsedMs;
+        total += CompileSoakProgram().elapsedMs;
     }
     const double average = total / kRuns;
 

@@ -1,6 +1,6 @@
 gosub S2
-while ((z > c) > 68) == (j - x > (z > z))
-  while ((j == y#) and (i == b#)) or (z# < c)
+while ((z > c) > 68) = (j - x > (z > z))
+  while ((j = y#) and (i = b#)) or (z# < c)
     if (i# >= z#) or (x > x#)
       dim n(11)
     else

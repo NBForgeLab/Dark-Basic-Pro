@@ -1,10 +1,12 @@
 select y
   case 1
     r = F(n)
+  endcase
   case 2
-    while x == x
+    while x = x
       n$ = "641"
     endwhile
+  endcase
 endselect
 k$ = "560"
 for i = 1 to 20

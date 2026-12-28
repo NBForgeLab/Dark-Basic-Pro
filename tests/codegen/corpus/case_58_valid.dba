@@ -3,7 +3,7 @@ if y > y#
 else
   x$ = "233"
 endif
-while ((j <> n#) or (a <= a#)) and ((b == i) or (a == c))
+while ((j <> n#) or (a <= a#)) and ((b = i) or (a = c))
   x = b * j
 endwhile
 while ((x > a#) and (z <= a#)) or ((z# >= i#) or (y# <> c#))
@@ -12,17 +12,22 @@ while ((x > a#) and (z <= a#)) or ((z# >= i#) or (y# <> c#))
       select y
         case 1
           gosub S0
+        endcase
         case 2
           if a# <= y#
             x = a
           else
             gosub S3
           endif
+        endcase
       endselect
+    endcase
     case 2
       n$ = "958"
+    endcase
     case 3
       n = c#
+    endcase
   endselect
 endwhile
 dim n(13)

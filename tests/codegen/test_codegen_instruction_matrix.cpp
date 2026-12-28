@@ -16,7 +16,6 @@
 
 #include <gtest/gtest.h>
 
-#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -48,7 +47,7 @@ struct DatabaseSweep {
 DatabaseSweep SweepInstructionDatabase()
 {
     DatabaseSweep sweep;
-    std::map<std::string, int> seen;
+    std::set<DWORD> seen;
 
     for (DWORD index = 0; index < IT_INTERNAL_MAXCOUNT; ++index) {
         ++sweep.totalSlots;
@@ -59,7 +58,13 @@ DatabaseSweep SweepInstructionDatabase()
         ++sweep.registered;
 
         const std::string name(entry->GetNameView());
-        if (name.empty()) {
+        const auto op = static_cast<InternalInstruction>(index);
+        const bool synthetic = op == InternalInstruction::PureReturn ||
+            op == InternalInstruction::StartProgram || op == InternalInstruction::EndProgram;
+        if (synthetic) {
+            EXPECT_TRUE(name.empty() || name == " ");
+            EXPECT_FALSE(entry->GetDecoratedNameView().empty());
+        } else if (name.empty()) {
             ++sweep.emptyNames;
         }
 
@@ -70,11 +75,14 @@ DatabaseSweep SweepInstructionDatabase()
             ++sweep.excessiveParams;
         }
 
-        const std::string signature = name + "/" + std::string(entry->GetParamTypesView());
-        if (++seen[signature] > 1) {
+        // Internal operators share textual signatures (+mathint/LL etc.).
+        // The backend dispatches by opcode and unique instruction ID.
+        EXPECT_EQ(entry->GetHardcoreInternalValue(), index);
+        EXPECT_EQ(g_pInstructionTable->GetIIValue(index), entry->GetInternalID());
+        if (!seen.insert(entry->GetInternalID()).second) {
             ++sweep.duplicates;
             if (sweep.duplicateKeys.size() < 20) {
-                sweep.duplicateKeys.push_back(signature);
+                sweep.duplicateKeys.push_back(name + "/" + std::to_string(entry->GetInternalID()));
             }
         }
 
@@ -83,7 +91,7 @@ DatabaseSweep SweepInstructionDatabase()
         DWORD paramMax = 0;
         DWORD length = 0;
         CInstructionTableEntry* resolved = nullptr;
-        if (!g_pInstructionTable->FindInstruction(false, name.c_str(), 0, &data, &paramMax,
+        if (!synthetic && !g_pInstructionTable->FindInstruction(false, name.c_str(), 0, &data, &paramMax,
                                                   &length, &resolved)) {
             if (sweep.unresolvable.size() < 20) {
                 sweep.unresolvable.push_back(name);
@@ -91,6 +99,16 @@ DatabaseSweep SweepInstructionDatabase()
         }
     }
     return sweep;
+}
+
+TEST(CodegenCommandRegistration, RejectsDuplicateSignatureButAcceptsOverload)
+{
+    CInstructionTable table;
+    ASSERT_TRUE(table.AddCommand("SAMPLE", "one.dll", "IntCall", "L", 0, 1));
+    ASSERT_TRUE(table.AddCommand("SAMPLE", "one.dll", "FloatCall", "F", 0, 1));
+    EXPECT_FALSE(table.AddCommand("SAMPLE", "two.dll", "Duplicate", "L", 0, 1));
+    EXPECT_TRUE(table.FindInstructionWithNameAndParams("SAMPLE", "L"));
+    EXPECT_TRUE(table.FindInstructionWithNameAndParams("SAMPLE", "F"));
 }
 
 class CodegenInstructionDatabaseTest : public ::testing::Test {
@@ -112,7 +130,7 @@ TEST_F(CodegenInstructionDatabaseTest, InternalDatabaseIsPopulated)
     RecordProperty("registered_instructions", std::to_string(sweep.registered));
 }
 
-TEST_F(CodegenInstructionDatabaseTest, EveryEntryHasAName)
+TEST_F(CodegenInstructionDatabaseTest, OnlySyntheticOperationsMayBeAnonymous)
 {
     const DatabaseSweep sweep = SweepInstructionDatabase();
     EXPECT_EQ(sweep.emptyNames, 0)
@@ -127,7 +145,7 @@ TEST_F(CodegenInstructionDatabaseTest, NoEntryExceedsTheParameterLimit)
            "which the x64 call marshaller cannot encode";
 }
 
-TEST_F(CodegenInstructionDatabaseTest, NoAmbiguousDuplicateRegistrations)
+TEST_F(CodegenInstructionDatabaseTest, InternalDispatchIdsAreUnique)
 {
     const DatabaseSweep sweep = SweepInstructionDatabase();
     if (!sweep.duplicateKeys.empty()) {
@@ -135,12 +153,12 @@ TEST_F(CodegenInstructionDatabaseTest, NoAmbiguousDuplicateRegistrations)
         for (const auto& key : sweep.duplicateKeys) {
             joined += "\n  " + key;
         }
-        ADD_FAILURE() << sweep.duplicates << " instruction signatures are registered more "
+        ADD_FAILURE() << sweep.duplicates << " instruction IDs are registered more "
                       << "than once, making overload resolution ambiguous:" << joined;
     }
 }
 
-TEST_F(CodegenInstructionDatabaseTest, EveryRegisteredNameResolves)
+TEST_F(CodegenInstructionDatabaseTest, EveryNamedOperationResolves)
 {
     const DatabaseSweep sweep = SweepInstructionDatabase();
     if (!sweep.unresolvable.empty()) {
@@ -217,7 +235,7 @@ const InstructionCase kInstructionCases[] = {
     {"BitAnd",       "a = 12\r\nb = 10\r\nc = a && b\r\n"},
     {"BitOr",        "a = 12\r\nb = 10\r\nc = a || b\r\n"},
     {"BitXor",       "a = 12\r\nb = 10\r\nc = a ~~ b\r\n"},
-    {"BitNot",       "a = 12\r\nb = ~~a\r\n"},
+    {"BitNot",       "a = 12\r\nb = 0 .. a\r\n"},
     // --- cast families -------------------------------------------------------
     {"CastIntToFloat",   "a = 3\r\nb# = a\r\n"},
     {"CastFloatToInt",   "a# = 3.7\r\nb = a#\r\n"},
@@ -315,6 +333,8 @@ TEST_P(CodegenInstructionEmissionTest, EmissionIsReproducible)
     const Snapshot first = CompileSnippet(source);
     const Snapshot second = CompileSnippet(source);
 
+    ASSERT_TRUE(first.compiledCleanly()) << first.errorMessage;
+    ASSERT_TRUE(second.compiledCleanly()) << second.errorMessage;
     EXPECT_EQ(first.bytes, second.bytes)
         << testCase.family << ": machine code is not reproducible";
 }

@@ -3,10 +3,12 @@ select a
     select x
       case 1
         dim n(13)
+      endcase
       case 2
         while c# < j#
           gosub S0
         endwhile
+      endcase
       case 3
         select n
           case 1
@@ -16,10 +18,12 @@ select a
                   for b = 1 to 10
                     dim n(6)
                   next b
+                endcase
               endselect
             else
               dim y(16)
             endif
+          endcase
           case 2
             if i# <= j
               dim a(16)
@@ -27,24 +31,32 @@ select a
               select y
                 case 1
                   gosub S2
+                endcase
                 case 2
                   r = F(k)
+                endcase
                 case 3
                   b = k#
+                endcase
               endselect
             endif
+          endcase
           case 3
             b = n
+          endcase
         endselect
+      endcase
     endselect
+  endcase
   case 2
     dim b(11)
+  endcase
   case 3
     if b - x# > (y# > x#)
       a = b / a
     else
       if (n < n#) and (x < y)
-        if b# == b#
+        if b# = b#
           a$ = "64"
         else
           dim x(19)
@@ -55,6 +67,7 @@ select a
         next z
       endif
     endif
+  endcase
 endselect
 r = F(b)
 for y = 1 to 16

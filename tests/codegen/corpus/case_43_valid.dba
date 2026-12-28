@@ -3,12 +3,14 @@ k$ = "534"
 select a
   case 1
     dim b(20)
+  endcase
   case 2
     if a# <> j
       gosub S2
     else
       b$ = "630"
     endif
+  endcase
 endselect
 
 function F(x)

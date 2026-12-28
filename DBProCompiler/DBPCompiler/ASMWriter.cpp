@@ -237,6 +237,7 @@ void CASMWriter::EmitMulss(XMMRegister dst, XMMRegister src) {
 }
 
 CASMWriter::CASMWriter()
+    : m_bArrayCheckFlag(true) // SafeArrays default until project settings are applied.
 {
 	// Reference Tracking
 	m_referenceTracker.Reset();
@@ -1050,38 +1051,31 @@ bool CASMWriter::UpdateMCB(DWORD dwProgramSizeBytes)
 {
 	db3::CProfile<> prof("CASMWriter::UpdateMCB");
 
-	if(g_pEXE->m_pMachineCodeBlock==nullptr)
-	{
-		// Create Array(s)
-		DWORD dwNewSize = dwProgramSizeBytes;
-		LPSTR pNewArray = new char[dwProgramSizeBytes];
-		memcpy(pNewArray, m_machineCodeBuffer.GetProgramStart(), dwNewSize);
+	// The runtime changes page protection before execution. Own the whole
+	// allocation, just as LoadValueArrayBytes does for a serialized MCB.
+	const DWORD oldSize = g_pEXE->m_dwSizeOfMCB;
+	if (dwProgramSizeBytes > MAXDWORD - oldSize ||
+		dwProgramSizeBytes > m_machineCodeBuffer.GetMCBlockSize())
+		return false;
+	if (dwProgramSizeBytes == 0)
+		return true;
 
-		// Update pointers
-		g_pEXE->m_dwSizeOfMCB = dwNewSize;
-		g_pEXE->m_pMachineCodeBlock = (std::uint8_t*)pNewArray;
-	}
-	else
-	{
-		// Mark Beginning of Mini-Code M/C (so refdata points to correct bytes)
-		g_pEXE->m_dwStartOfMiniMC = g_pEXE->m_dwSizeOfMCB;
+	const DWORD newSize = oldSize + dwProgramSizeBytes;
+	auto* block = static_cast<std::uint8_t*>(VirtualAlloc(
+		nullptr, newSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+	if (!block)
+		return false;
 
-		// Add To Array(s)
-		DWORD dwOldSize = g_pEXE->m_dwSizeOfMCB;
-		std::unique_ptr<char[]> pOldArray((LPSTR)g_pEXE->m_pMachineCodeBlock);
-		DWORD dwNewSize = dwOldSize + dwProgramSizeBytes;
-		LPSTR pNewArray = new char[dwNewSize];
+	auto* previous = g_pEXE->m_pMachineCodeBlock;
+	if (oldSize)
+		memcpy(block, previous, oldSize);
+	memcpy(block + oldSize, m_machineCodeBuffer.GetProgramStart(), dwProgramSizeBytes);
+	if (previous)
+		VirtualFree(previous, 0, MEM_RELEASE);
 
-		// Fill New Array with Old+New, then delete Old
-		memcpy(pNewArray, pOldArray.get(), dwOldSize);
-		memcpy(pNewArray+dwOldSize, m_machineCodeBuffer.GetProgramStart(), dwProgramSizeBytes);
-
-		// Update pointers
-		g_pEXE->m_dwSizeOfMCB = dwNewSize;
-		g_pEXE->m_pMachineCodeBlock = (std::uint8_t*)pNewArray;
-	}
-
-	// Complete
+	g_pEXE->m_dwStartOfMiniMC = oldSize;
+	g_pEXE->m_dwSizeOfMCB = newSize;
+	g_pEXE->m_pMachineCodeBlock = block;
 	return true;
 }
 

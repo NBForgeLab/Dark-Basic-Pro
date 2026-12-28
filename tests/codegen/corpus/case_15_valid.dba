@@ -1,20 +1,25 @@
 select b
   case 1
     r = F(c)
+  endcase
   case 2
     y$ = "214"
+  endcase
   case 3
-    if (y# == k#) or (y < z#)
+    if (y# = k#) or (y < z#)
       select c
         case 1
           for z = 1 to 7
             r = F(x)
           next z
+        endcase
         case 2
           select j
             case 1
               dim z(3)
+            endcase
           endselect
+        endcase
       endselect
     else
       if (k > b) and (a# > k)
@@ -23,6 +28,7 @@ select b
         select a
           case 1
             y$ = "890"
+          endcase
           case 2
             select b
               case 1
@@ -33,12 +39,16 @@ select b
                 else
                   n = b#
                 endif
+              endcase
             endselect
+          endcase
           case 3
             b$ = "279"
+          endcase
         endselect
       endif
     endif
+  endcase
 endselect
 dim b(10)
 

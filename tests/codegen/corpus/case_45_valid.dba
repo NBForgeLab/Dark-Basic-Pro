@@ -1,6 +1,7 @@
 select n
   case 1
     dim y(19)
+  endcase
   case 2
     select j
       case 1
@@ -9,8 +10,9 @@ select n
         else
           c = c#
         endif
+      endcase
       case 2
-        if i == j
+        if i = j
           while b# < k#
             r = F(y)
           endwhile
@@ -21,11 +23,14 @@ select n
             i = x#
           endif
         endif
+      endcase
       case 3
         while y >= c#
           j$ = "474"
         endwhile
+      endcase
     endselect
+  endcase
   case 3
     for z = 1 to 18
       select k
@@ -33,15 +38,21 @@ select n
           select x
             case 1
               r = F(b)
+            endcase
             case 2
               r = F(a)
+            endcase
             case 3
               gosub S0
+            endcase
           endselect
+        endcase
         case 2
           a = n#
+        endcase
       endselect
     next z
+  endcase
 endselect
 r = F(y)
 

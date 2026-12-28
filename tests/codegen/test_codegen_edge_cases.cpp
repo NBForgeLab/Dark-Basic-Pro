@@ -13,10 +13,12 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "CompilerContext.h"
+#include "ICodeGenerator.h"
 #include "DBPLogger.h"
 #include "Error.h"
 #include "InstructionTable.h"
@@ -50,7 +52,7 @@ protected:
     void CheckHostileInput(const std::string& name, const std::string& source)
     {
         Snapshot snapshot;
-        ASSERT_NO_FATAL_FAILURE({ snapshot = CompileSnippet(source); })
+        ASSERT_NO_THROW(snapshot = CompileSnippet(source))
             << name << ": the compiler crashed or threw";
 
         // 1. A failure must always be reported. Silently dropping statements
@@ -59,6 +61,16 @@ protected:
             EXPECT_TRUE(snapshot.hasError || snapshot.hasParserError)
                 << name << ": compilation stopped at stage '" << snapshot.stage
                 << "' but no diagnostic was recorded — silent failure.";
+        }
+
+        if (!snapshot.parsed) {
+            EXPECT_FALSE(snapshot.emitted);
+            EXPECT_FALSE(snapshot.relocated);
+            EXPECT_TRUE(snapshot.bytes.empty());
+        }
+        if (snapshot.relocated) {
+            EXPECT_EQ(snapshot.refs.size(), snapshot.relocations.size());
+            EXPECT_EQ(snapshot.bytes, snapshot.relocatedBytes);
         }
 
         // 2. Anything that did emit code must be internally consistent.
@@ -86,6 +98,33 @@ protected:
         }
     }
 };
+
+TEST_F(CodegenEdgeCaseTest, InvalidBlocksStopBeforeEmission)
+{
+    for (const char* program : {"if 1 = 1\r\nx = 1\r\nend\r\n",
+                                "select 1\r\ncase 1\r\nx = 1\r\nendselect\r\nend\r\n"}) {
+        const auto snapshot = CompileSnippet(program);
+        EXPECT_FALSE(snapshot.parsed) << program;
+        EXPECT_TRUE(snapshot.hasParserError || snapshot.hasError);
+        EXPECT_FALSE(snapshot.emitted);
+        EXPECT_TRUE(snapshot.bytes.empty());
+    }
+}
+
+TEST_F(CodegenEdgeCaseTest, StatementListStartsInParseModeWhenStorageIsReused)
+{
+    CompilerContext context;
+    context.Initialize();
+    CStatement previous;
+    std::optional<CStatementList> statements(std::in_place);
+    statements->SetWriteStarted(true);
+    statements->SetLocalVarUsageAsGlobal(true);
+    statements->UpdateLineDBMData(&previous);
+    statements.emplace();
+    EXPECT_FALSE(statements->GetWriteStarted());
+    EXPECT_FALSE(statements->GetLocalVarUsageAsGlobal());
+    EXPECT_EQ(statements->GetRefStatement(), nullptr);
+}
 
 TEST_F(CodegenEdgeCaseTest, EmptySource)
 {

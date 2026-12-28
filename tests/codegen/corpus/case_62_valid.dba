@@ -1,17 +1,21 @@
 select b
   case 1
     a$ = "277"
+  endcase
   case 2
     gosub S1
+  endcase
   case 3
     k = 2
+  endcase
 endselect
-while (((z# == y) or (b# < n#)) and ((j <= i#) or (a == a#))) and ((j# == j#) or ((n <> n) and (b# < j)))
+while (((z# = y) or (b# < n#)) and ((j <= i#) or (a = a#))) and ((j# = j#) or ((n <> n) and (b# < j)))
   exit
 endwhile
 select j
   case 1
     r = F(j)
+  endcase
 endselect
 
 function F(b)

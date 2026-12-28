@@ -1,4 +1,4 @@
-while (j# == b#) or ((n == k) or (c < b))
+while (j# = b#) or ((n = k) or (c < b))
   x = c# / x#
 endwhile
 gosub S0

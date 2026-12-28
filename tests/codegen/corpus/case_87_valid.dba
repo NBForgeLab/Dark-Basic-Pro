@@ -1,6 +1,7 @@
 select x
   case 1
     b = b * n# + z - n
+  endcase
 endselect
 dim c(14)
 

@@ -1,8 +1,10 @@
 select y
   case 1
     x$ = "525"
+  endcase
   case 2
     dim y(11)
+  endcase
 endselect
 if (z# <> z) and (j# < c)
   if a# >= a

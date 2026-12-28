@@ -1,6 +1,7 @@
 select x
   case 1
     dim i(9)
+  endcase
 endselect
 if (j > z) or (b# <> c)
   dim y(15)

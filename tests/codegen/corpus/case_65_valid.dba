@@ -1,6 +1,6 @@
-while (b / a# == (y > c#)) or ((b# == z#) and (z# > i))
+while (b / a# = (y > c#)) or ((b# = z#) and (z# > i))
   for n = 1 to 8
-    if b == a#
+    if b = a#
       gosub S0
     else
       while z# < j
@@ -19,8 +19,10 @@ gosub S2
 select y
   case 1
     r = F(k)
+  endcase
   case 2
     n = c
+  endcase
 endselect
 r = F(c)
 for b = 1 to 17

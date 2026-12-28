@@ -3,30 +3,38 @@ select c
     select b
       case 1
         r = F(b)
+      endcase
       case 2
         i = b
+      endcase
       case 3
         for a = 1 to 2
           exit
         next a
+      endcase
     endselect
+  endcase
   case 2
     for j = 1 to 5
       r = F(i)
     next j
+  endcase
   case 3
     dim c(7)
+  endcase
 endselect
 if ((a < i) and (j < a#)) or (y# > b#)
   select x
     case 1
       dim a(19)
+    endcase
     case 2
       if i# <> j
         if c# < b#
           select x
             case 1
               dim y(6)
+            endcase
           endselect
         else
           dim k(8)
@@ -38,18 +46,23 @@ if ((a < i) and (j < a#)) or (y# > b#)
               select i
                 case 1
                   dim c(10)
+                endcase
                 case 2
                   r = F(j)
+                endcase
               endselect
             else
               for b = 1 to 9
                 exit
               next b
             endif
+          endcase
           case 2
             dim y(15)
+          endcase
         endselect
       endif
+    endcase
   endselect
 else
   while (j < i#) and (a# >= b)

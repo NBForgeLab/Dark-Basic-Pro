@@ -4,10 +4,13 @@ while (i# <= i#) and (y# <= j#)
       select y
         case 1
           z$ = "654"
+        endcase
         case 2
           r = F(y)
+        endcase
         case 3
           dim z(9)
+        endcase
       endselect
     else
       while k > b#

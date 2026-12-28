@@ -12,11 +12,12 @@ gosub S1
 n = 37
 select j
   case 1
-    if ((z# < n) or (x# < c)) and ((b > b#) or (k == k#))
+    if ((z# < n) or (x# < c)) and ((b > b#) or (k = k#))
       dim x(10)
     else
       gosub S3
     endif
+  endcase
 endselect
 for j = 1 to 4
   if z# > n
