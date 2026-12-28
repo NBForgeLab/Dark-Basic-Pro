@@ -20,6 +20,7 @@
 #include "Thread.h"
 #include "LightMapperThread.h"
 #include "LMPolyGroup.h"
+#include <atomic>
 #include <process.h>
 
 SharedData *g_pShared = NULL;
@@ -59,7 +60,7 @@ LightMapperThread *pLMThread = 0;
 int g_iTexSize = 0;
 
 bool bInitialised = false;
-bool bLightmapInProgress = false;
+std::atomic<bool> bLightmapInProgress{false};
 char errStr[256];
 
 // Light Mapping Single Cycle Process
@@ -823,6 +824,7 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 		{
 			// exit lightmapping early
 			bLightmapInProgress = false;
+			if ( g_pShared ) g_pShared->SetComplete( true );
 			return;
 		}
 
@@ -910,6 +912,7 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 		{
 			//Multi Threaded
 			HANDLE pSemaphore = CreateSemaphore( NULL, iNumThreads, iNumThreads, NULL );
+			bool bCancelled = false;
 			while ( pLMObject )
 			{
 				iCurrentObject++;
@@ -918,10 +921,9 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 				short sExitEarlyKey = GetAsyncKeyState(VK_ESCAPE);
 				if ( sExitEarlyKey!=0 )
 				{
-					// exit lightmapping early
-					bLightmapInProgress = false;
-					g_pShared->SetComplete( true );
-					return;
+					bCancelled = true;
+					if ( g_pShared ) g_pShared->SetTerminate( true );
+					break;
 				}
 
 				if ( g_pShared ) 
@@ -930,9 +932,8 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 					g_pShared->SetStatus( pInfoStr, (48.0f*iCurrentObject)/iTotalLMObjects + 48 );
 					if ( g_pShared->GetTerminate( ) ) 
 					{
-						bLightmapInProgress = false;
-						g_pShared->SetComplete( true );
-						return;
+						bCancelled = true;
+						break;
 					}
 				}
 
@@ -959,15 +960,13 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 			{
 				iCurrentObject++;
 
-				if ( g_pShared ) 
+				if ( g_pShared && !bCancelled )
 				{
 					sprintf_s( pInfoStr, 255, "Waiting For Threads To Finish [%d/%d]", iCurrentObject, iTotalLMObjects );
 					g_pShared->SetStatus( pInfoStr, (3.0f*iCurrentObject)/iTotalLMObjects + 96 );
-					if ( g_pShared->GetTerminate( ) ) 
+					if ( g_pShared->GetTerminate( ) )
 					{
-						bLightmapInProgress = false;
-						g_pShared->SetComplete( true );
-						return;
+						bCancelled = true;
 					}
 				}
 
@@ -994,6 +993,7 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 				{
 					// exit lightmapping early
 					bLightmapInProgress = false;
+					if ( g_pShared ) g_pShared->SetComplete( true );
 					return;
 				}
 
@@ -1020,7 +1020,8 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 		}
 	}
 
-	// carried on below (complete light maps)
+	// Clear in-progress flag before advertising completion so LMReset / subsequent runs see consistent state.
+	bLightmapInProgress = false;
 	if ( g_pShared ) g_pShared->SetComplete( true );
 }
 
@@ -1035,10 +1036,16 @@ DLLEXPORT void LMBuildLightMapsThread( int iTexSize, float fQuality, int iBlur, 
 
 	if ( CheckInProgress( ) ) return;
 
+	if ( pLMThread )
+	{
+		if ( g_pShared ) g_pShared->SetTerminate( true );
+		pLMThread->Join( );
+		delete pLMThread;
+		pLMThread = 0;
+	}
+
 	if ( g_pShared ) delete g_pShared;
 	g_pShared = new SharedData( );
-
-	if ( pLMThread ) delete pLMThread;
 
 	if ( iNumThreads < 0 )
 	{
@@ -1408,16 +1415,29 @@ DLLEXPORT void LMReset( )
 {
 	CheckLMInit( );
 
-	// can reset LM even if bLightmapInProgress true
-	//if ( CheckInProgress( ) ) return;
+	// Signal and join the worker thread (and all LMObject workers it owns)
+	// before freeing collision tree, objects, lights, textures, or g_hLMHeap.
+	if ( g_pShared ) g_pShared->SetTerminate( true );
+	if ( pLMThread )
+	{
+		pLMThread->Join( );
+		delete pLMThread;
+		pLMThread = 0;
+	}
+
+	// Clear in-progress flag before invoking LMClear* so they actually release state.
+	bLightmapInProgress = false;
 
 	LMClearCollisionObjects( );
 	LMClearLightMapObjects( );
 	LMClearLights( );
 	LMClearTextures( );
 
-	if ( pLMThread ) delete pLMThread;
-	pLMThread = 0;
+	if ( g_pShared )
+	{
+		delete g_pShared;
+		g_pShared = NULL;
+	}
 
 	LMSetAmbientLight( 0,0,0 );
 	LMSetAmbientOcclusionOff( );
@@ -1426,9 +1446,6 @@ DLLEXPORT void LMReset( )
 
 	// free textures accumilated for transparent collision data
 	TreeFaceFreeUsages();
-
-	// reset key flag for next ML session
-	bLightmapInProgress = false;
 
 	// U75 - 060510 - Use special heap during lightmapping, to avoid virtual address fragmentation
 	// beyond the scope of the lightmapping process (self-contained except for the UV and Textures)

@@ -41,20 +41,41 @@ public:
 
 	virtual ~Thread( )
 	{
-		CloseHandle( pThread );
+		if ( pThread )
+		{
+			CloseHandle( pThread );
+			pThread = 0;
+		}
 	}
 
 	void Start( )
 	{
+		if ( pThread )
+		{
+			Join( );
+		}
+
 		sThisStruct *pTS = new sThisStruct();
 		pTS->pThis = this;
 
-		pThread = (HANDLE)_beginthreadex( NULL, 0, EntryPoint, (void*) pTS, 0, &iThreadID );
+		HANDLE h = (HANDLE)_beginthreadex( NULL, 0, EntryPoint, (void*) pTS, 0, &iThreadID );
+		if ( !h )
+		{
+			delete pTS;
+			pThread = 0;
+			return;
+		}
+		pThread = h;
 	}
 
 	void Join( )
 	{
-		WaitForSingleObject( pThread, INFINITE );
+		if ( pThread )
+		{
+			WaitForSingleObject( pThread, INFINITE );
+			CloseHandle( pThread );
+			pThread = 0;
+		}
 	}
 };
 

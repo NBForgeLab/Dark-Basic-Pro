@@ -5,9 +5,9 @@ SharedData::SharedData( )
 	strcpy_s ( pStatus, 256, "" );
 	pMutex = CreateMutex( NULL, FALSE, NULL );
 	pTextureLockMutex = CreateMutex( NULL, FALSE, NULL );
-	bComplete = false;
-	bTerminate = false;
-	fPercentage = 0.0f;
+	bComplete.store(false, std::memory_order_relaxed);
+	bTerminate.store(false, std::memory_order_relaxed);
+	fPercentage.store(0.0f, std::memory_order_relaxed);
 }
 
 SharedData::~SharedData( )
@@ -23,7 +23,7 @@ bool SharedData::SetStatus( const char *pMessage, float percent )
 	if ( dwResult == WAIT_OBJECT_0 )
 	{
 		strcpy_s( pStatus, 255, pMessage );
-		fPercentage = percent;
+		fPercentage.store(percent, std::memory_order_release);
 
 		ReleaseMutex( pMutex );
 
@@ -51,27 +51,27 @@ bool SharedData::GetStatus( char *pOutStr )
 
 void SharedData::SetComplete( bool complete )
 {
-	bComplete = complete;
+	bComplete.store(complete, std::memory_order_release);
 }
 
 bool SharedData::GetComplete( )
 {
-	return bComplete;
+	return bComplete.load(std::memory_order_acquire);
 }
 
 float SharedData::GetPercent( )
 {
-	return fPercentage;
+	return fPercentage.load(std::memory_order_acquire);
 }
 
 void SharedData::SetTerminate( bool terminate )
 {
-	bTerminate = terminate;
+	bTerminate.store(terminate, std::memory_order_release);
 }
 
 bool SharedData::GetTerminate( )
 {
-	return bTerminate;
+	return bTerminate.load(std::memory_order_acquire);
 }
 
 bool SharedData::GrabTextureLockMutex( )

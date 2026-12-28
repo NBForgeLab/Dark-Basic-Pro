@@ -716,6 +716,11 @@ DARKSDK DWORD_PTR ChecklistString( DWORD_PTR pDestStr, int iIndex )
 DARKSDK void DLLLoadCore( DWORD_PTR pDLLFile, int dllid )
 {
 	// Load a DLL (LOAD DLL)
+	if(!pDLLFile)
+	{
+		RunTimeSoftWarning(RUNTIMEERROR_SYSCOULDNOTLOADDLL);
+		return;
+	}
 	if(dllid>=1 && dllid<=255)
 	{
 		if(hDLLModule[dllid]==NULL)
@@ -735,15 +740,28 @@ DARKSDK void DLLLoadCore( DWORD_PTR pDLLFile, int dllid )
 
 DARKSDK void DLLLoad( DWORD_PTR pDLLFile, int dllid )
 {
+	if(!pDLLFile)
+	{
+		RunTimeSoftWarning(RUNTIMEERROR_SYSCOULDNOTLOADDLL);
+		return;
+	}
+
 	// Uses actual or virtual file..
-	char VirtualFilename[_MAX_PATH];
-	strcpy(VirtualFilename, (LPSTR)pDLLFile);
-	g_pGlob->UpdateFilenameFromVirtualTable( VirtualFilename);
+	char VirtualFilename[_MAX_PATH] = {};
+	if(strcpy_s(VirtualFilename, _MAX_PATH, reinterpret_cast<LPCSTR>(pDLLFile)) != 0)
+	{
+		RunTimeSoftWarning(RUNTIMEERROR_SYSCOULDNOTLOADDLL);
+		return;
+	}
+	if(g_pGlob && g_pGlob->UpdateFilenameFromVirtualTable)
+		g_pGlob->UpdateFilenameFromVirtualTable( VirtualFilename );
 
 	// Decrypt and use media, re-encrypt
-	g_pGlob->Decrypt( VirtualFilename );
-	DLLLoadCore( (DWORD)VirtualFilename, dllid );
-	g_pGlob->Encrypt( VirtualFilename );
+	if(g_pGlob && g_pGlob->Decrypt)
+		g_pGlob->Decrypt( VirtualFilename );
+	DLLLoadCore( reinterpret_cast<DWORD_PTR>(VirtualFilename), dllid );
+	if(g_pGlob && g_pGlob->Encrypt)
+		g_pGlob->Encrypt( VirtualFilename );
 }
 
 DARKSDK void DLLDelete( int dllid )

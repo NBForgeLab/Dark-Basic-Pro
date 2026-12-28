@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <process.h>
+#include <atomic>
 
 class SharedData
 {
@@ -10,9 +11,9 @@ class SharedData
 private:
 
 	char pStatus[256];
-	float fPercentage;
-	bool bComplete;
-	bool bTerminate;
+	std::atomic<float> fPercentage;
+	std::atomic<bool> bComplete;
+	std::atomic<bool> bTerminate;
 	HANDLE pMutex;
 
 	HANDLE pTextureLockMutex;
