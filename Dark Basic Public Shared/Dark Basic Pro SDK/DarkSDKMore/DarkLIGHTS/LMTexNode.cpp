@@ -50,8 +50,8 @@ void LMTexNode::Finalise( )
 
 	if ( bFilled )
 	{
-		pLeftNode->Finalise( );
-		pRightNode->Finalise( );
+		if ( pLeftNode ) pLeftNode->Finalise( );
+		if ( pRightNode ) pRightNode->Finalise( );
 	}
 }
 
@@ -68,17 +68,27 @@ bool LMTexNode::BackTrack( )
 		{
 			delete pLeftNode;
 			delete pRightNode;
+			pLeftNode = 0;
+			pRightNode = 0;
+			bFilled = false;
 			return true;
 		}
 		else
 		{
-			if ( !pLeftNode->IsFinalised( ) || !pRightNode->IsFinalised( ) ) 
-			{ 
-				delete pLeftNode; 
+			const bool bUndoLeft = ( pLeftNode && !pLeftNode->IsFinalised( ) );
+			const bool bUndoRight = ( pRightNode && !pRightNode->IsFinalised( ) );
+			if ( bUndoLeft || bUndoRight )
+			{
+				delete pLeftNode;
 				delete pRightNode;
-				pLeftNode = 0; 
+				pLeftNode = 0;
 				pRightNode = 0;
-				bFilled = false; 
+				bFilled = false;
+			}
+			else
+			{
+				if ( pLeftNode ) pLeftNode->BackTrack( );
+				if ( pRightNode ) pRightNode->BackTrack( );
 			}
 
 			return false;

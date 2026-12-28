@@ -21,6 +21,7 @@
 #include "LightMapperThread.h"
 #include "LMPolyGroup.h"
 #include <atomic>
+#include <cstring>
 #include <process.h>
 
 SharedData *g_pShared = NULL;
@@ -807,7 +808,23 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 	// U75 - 060510 - new LM heap
 	//pLMTextureList = new LMTexture( iTexSize, iTexSize );
 	pLMTextureList = (LMTexture*)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, sizeof(LMTexture));
-	pLMTextureList->New( iTexSize, iTexSize );
+	if ( pLMTextureList )
+	{
+		pLMTextureList->New( iTexSize, iTexSize );
+		if ( pLMTextureList->GetSizeU( ) <= 0 || pLMTextureList->GetSizeV( ) <= 0 )
+		{
+			pLMTextureList->Free( );
+			HeapFree( g_hLMHeap, 0, pLMTextureList );
+			pLMTextureList = 0;
+		}
+	}
+	if ( !pLMTextureList )
+	{
+		if ( g_pShared ) g_pShared->SetStatus( "Out Of Memory Creating Light Map Texture", 100 );
+		bLightmapInProgress = false;
+		if ( g_pShared ) g_pShared->SetComplete( true );
+		return;
+	}
 	pLMTextureList->pNextLMTex = 0;
 
 	//fit light map objects to textures
@@ -1097,7 +1114,24 @@ DLLEXPORT void LMBuildLightMapsStart( int iTexSize, float fQuality, int iBlur )
 	// U75 - 060510 - new LM heap
 	//pLMTextureList = new LMTexture( iTexSize, iTexSize );
 	pLMTextureList = (LMTexture*)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, sizeof(LMTexture));
-	pLMTextureList->New( iTexSize, iTexSize );
+	if ( pLMTextureList )
+	{
+		pLMTextureList->New( iTexSize, iTexSize );
+		if ( pLMTextureList->GetSizeU( ) <= 0 || pLMTextureList->GetSizeV( ) <= 0 )
+		{
+			pLMTextureList->Free( );
+			HeapFree( g_hLMHeap, 0, pLMTextureList );
+			pLMTextureList = 0;
+		}
+	}
+	if ( !pLMTextureList )
+	{
+		if ( g_pShared ) g_pShared->SetStatus( "Out Of Memory Creating Light Map Texture", 100 );
+		bLightmapInProgress = false;
+		if ( g_pShared ) g_pShared->SetComplete( true );
+		g_iBuildLightMapsCycleMode = 99;
+		return;
+	}
 	pLMTextureList->pNextLMTex = 0;
 
 	//fit light map objects to textures
@@ -1453,28 +1487,40 @@ DLLEXPORT void LMReset( )
 	g_hLMHeap = NULL;
 }
 
-DLLEXPORT LPSTR LMGetStatus( void )
+DLLEXPORT LPSTR LMGetStatus_DBP( DWORD_PTR pOldDestStr )
 {
 	CheckLMInit( );
 
-#pragma warning ( disable : 4312 )	//convert DWORD to 'char *'
+	if ( !g_pGlob || !g_pGlob->CreateDeleteString )
+	{
+		return NULL;
+	}
 
-	//g_pGlob->CreateDeleteString((DWORD_PTR*)&szReturnString, 0 );
-	
+	if ( pOldDestStr )
+	{
+		DWORD_PTR dwOld = pOldDestStr;
+		g_pGlob->CreateDeleteString( &dwOld, 0 );
+	}
+
 	char szNewString[256];
 	bool bOK = g_pShared && g_pShared->GetStatus( szNewString );
 	if ( !bOK ) sprintf_s( szNewString, 255, "Could Not Get Status" );
-	
-	DWORD dwSize = (DWORD) strlen ( (char*) szNewString );
+
+	DWORD dwSize = (DWORD) strlen( szNewString );
 
 	LPSTR szReturnString = NULL;
-	g_pGlob->CreateDeleteString ( (DWORD_PTR*)&szReturnString, dwSize+1 );
-	
-	strcpy_s ( (char*) szReturnString, dwSize+1, szNewString);
+	g_pGlob->CreateDeleteString( (DWORD_PTR*)&szReturnString, dwSize + 1 );
+	if ( szReturnString )
+	{
+		strcpy_s( szReturnString, dwSize + 1, szNewString );
+	}
 
-#pragma warning ( default : 4312 )
-	
 	return szReturnString;
+}
+
+DLLEXPORT LPSTR LMGetStatus( void )
+{
+	return LMGetStatus_DBP( 0 );
 }
 
 DLLEXPORT float LMGetPercent( )
@@ -1488,6 +1534,15 @@ DLLEXPORT float LMGetPercent( )
 	}
 
 	return fValue;
+}
+
+// Legacy DBPro x64 %F plugins return IEEE-754 float bits in EAX (TaskEmitter MOVMEMRAX4).
+DLLEXPORT DWORD LMGetPercent_DBP( )
+{
+	float fValue = LMGetPercent( );
+	DWORD dwBits = 0;
+	std::memcpy( &dwBits, &fValue, sizeof( dwBits ) );
+	return dwBits;
 }
 
 DLLEXPORT int LMGetComplete( )

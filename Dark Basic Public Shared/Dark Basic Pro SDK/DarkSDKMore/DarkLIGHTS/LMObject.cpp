@@ -83,6 +83,7 @@ void LMObject::SetBaseStage( int iNewStage )
 
 void LMObject::SetShaded( int iLightMapStage )
 {
+	if ( iLightMapStage < 0 || iLightMapStage > 7 ) iLightMapStage = -1;
 	bShaded = true;
 	iBaseStage = iLightMapStage;
 }
@@ -174,8 +175,8 @@ void LMObject::BuildPolyList( bool bFlatShaded )
 	float fPosY = 0;
 	float fPosZ = 0;
 	iNumPolys = 0;
-	float *pU1, *pU2, *pU3;
-	float *pV1, *pV2, *pV3;
+	float *pU1 = NULL, *pU2 = NULL, *pU3 = NULL;
+	float *pV1 = NULL, *pV2 = NULL, *pV3 = NULL;
 	Vector normV1, normV2, normV3;
 	LMPoint diffuv1, diffuv2, diffuv3;
 
@@ -184,6 +185,8 @@ void LMObject::BuildPolyList( bool bFlatShaded )
 
 	int iLMStage = 1;
 	if ( bShaded ) iLMStage = iBaseStage;
+	const bool bHasLMStage = ( iLMStage >= 0 && iLMStage < 8 && cOffsetMap.dwTU [ iLMStage ] > 0 && cOffsetMap.dwTV [ iLMStage ] > 0 );
+	const bool bHasDiffuseStage = ( iLMStage == 1 && cOffsetMap.dwTU [ 0 ] > 0 && cOffsetMap.dwTV [ 0 ] > 0 );
 	
 	GGMATRIX * pmatTransInvAbsoluteWorld = new GGMATRIX;
 	GGMatrixInverse( pmatTransInvAbsoluteWorld, NULL, &pFrame->matAbsoluteWorld );
@@ -219,13 +222,16 @@ void LMObject::BuildPolyList( bool bFlatShaded )
 			normV1.y = *( (float*) ( pVertexData + dwIndex0 + (cOffsetMap.dwNY*4) ) );
 			normV1.z = *( (float*) ( pVertexData + dwIndex0 + (cOffsetMap.dwNZ*4) ) );
 		}
-		if ( iLMStage==1 )
+		if ( bHasDiffuseStage )
 		{
 			diffuv1.x = *(float*) ( pVertexData + dwIndex0 + cOffsetMap.dwTU [ 0 ]*4 );
 			diffuv1.y = *(float*) ( pVertexData + dwIndex0 + cOffsetMap.dwTV [ 0 ]*4 );
 		}
-		pU1 = (float*) ( pVertexData + dwIndex0 + cOffsetMap.dwTU [ iLMStage ]*4 );
-		pV1 = (float*) ( pVertexData + dwIndex0 + cOffsetMap.dwTV [ iLMStage ]*4 );
+		if ( bHasLMStage )
+		{
+			pU1 = (float*) ( pVertexData + dwIndex0 + cOffsetMap.dwTU [ iLMStage ]*4 );
+			pV1 = (float*) ( pVertexData + dwIndex0 + cOffsetMap.dwTV [ iLMStage ]*4 );
+		}
 		GGVec3TransformCoord( &vecVert, &vecVert, &pFrame->matAbsoluteWorld );
 		p1.x = vecVert.x; p1.y = vecVert.y; p1.z = vecVert.z;
 		vecVert.x = normV1.x; vecVert.y = normV1.y; vecVert.z = normV1.z;
@@ -242,13 +248,16 @@ void LMObject::BuildPolyList( bool bFlatShaded )
 			normV2.y = *( (float*) ( pVertexData + dwIndex1 + (cOffsetMap.dwNY*4) ) );
 			normV2.z = *( (float*) ( pVertexData + dwIndex1 + (cOffsetMap.dwNZ*4) ) );
 		}
-		if ( iLMStage==1 )
+		if ( bHasDiffuseStage )
 		{
 			diffuv2.x = *(float*) ( pVertexData + dwIndex1 + cOffsetMap.dwTU [ 0 ]*4 );
 			diffuv2.y = *(float*) ( pVertexData + dwIndex1 + cOffsetMap.dwTV [ 0 ]*4 );
 		}
-		pU2 = (float*) ( pVertexData + dwIndex1 + cOffsetMap.dwTU [ iLMStage ]*4 );
-		pV2 = (float*) ( pVertexData + dwIndex1 + cOffsetMap.dwTV [ iLMStage ]*4 );
+		if ( bHasLMStage )
+		{
+			pU2 = (float*) ( pVertexData + dwIndex1 + cOffsetMap.dwTU [ iLMStage ]*4 );
+			pV2 = (float*) ( pVertexData + dwIndex1 + cOffsetMap.dwTV [ iLMStage ]*4 );
+		}
 		GGVec3TransformCoord( &vecVert, &vecVert, &pFrame->matAbsoluteWorld );
 		p2.x = vecVert.x; p2.y = vecVert.y; p2.z = vecVert.z;
 		vecVert.x = normV2.x; vecVert.y = normV2.y; vecVert.z = normV2.z;
@@ -265,13 +274,16 @@ void LMObject::BuildPolyList( bool bFlatShaded )
 			normV3.y = *( (float*) ( pVertexData + dwIndex2 + (cOffsetMap.dwNY*4) ) );
 			normV3.z = *( (float*) ( pVertexData + dwIndex2 + (cOffsetMap.dwNZ*4) ) );
 		}
-		if ( iLMStage==1 )
+		if ( bHasDiffuseStage )
 		{
 			diffuv3.x = *(float*) ( pVertexData + dwIndex2 + cOffsetMap.dwTU [ 0 ]*4 );
 			diffuv3.y = *(float*) ( pVertexData + dwIndex2 + cOffsetMap.dwTV [ 0 ]*4 );
 		}
-		pU3 = (float*) ( pVertexData + dwIndex2 + cOffsetMap.dwTU [ iLMStage ]*4 );
-		pV3 = (float*) ( pVertexData + dwIndex2 + cOffsetMap.dwTV [ iLMStage ]*4 );
+		if ( bHasLMStage )
+		{
+			pU3 = (float*) ( pVertexData + dwIndex2 + cOffsetMap.dwTU [ iLMStage ]*4 );
+			pV3 = (float*) ( pVertexData + dwIndex2 + cOffsetMap.dwTV [ iLMStage ]*4 );
+		}
 		GGVec3TransformCoord( &vecVert, &vecVert, &pFrame->matAbsoluteWorld );
 		p3.x = vecVert.x; p3.y = vecVert.y; p3.z = vecVert.z;
 		vecVert.x = normV3.x; vecVert.y = normV3.y; vecVert.z = normV3.z;
@@ -300,7 +312,18 @@ void LMObject::BuildPolyList( bool bFlatShaded )
 		normV3.normalise( );
 		float fDotP1 = normV1.dotProduct( &normV2 );
 		float fDotP2 = normV1.dotProduct( &normV3 );
-		v1.mult(1.0f/length);
+		if ( length > 1e-8f )
+		{
+			v1.mult(1.0f/length);
+		}
+		else if ( normV1.size() > 1e-8f )
+		{
+			v1 = normV1;
+		}
+		else
+		{
+			v1.set( 0.0f, 1.0f, 0.0f );
+		}
 		float fDotP3 = normV1.dotProduct( &v1 );
 
 		// add to master poly list
@@ -318,9 +341,9 @@ void LMObject::BuildPolyList( bool bFlatShaded )
 		}
 		if ( pNewPoly )
 		{
-			pNewPoly->fU1 = *pU1; pNewPoly->fV1 = *pV1;
-			pNewPoly->fU2 = *pU2; pNewPoly->fV2 = *pV2;
-			pNewPoly->fU3 = *pU3; pNewPoly->fV3 = *pV3;
+			if ( pU1 && pV1 ) { pNewPoly->fU1 = *pU1; pNewPoly->fV1 = *pV1; }
+			if ( pU2 && pV2 ) { pNewPoly->fU2 = *pU2; pNewPoly->fV2 = *pV2; }
+			if ( pU3 && pV3 ) { pNewPoly->fU3 = *pU3; pNewPoly->fV3 = *pV3; }
 			pNewPoly->SetVertices( &p1, &p2, &p3 );
 			pNewPoly->GetAvgPoint( &fPosX, &fPosY, &fPosZ );
 			fObjCenX += fPosX;
@@ -707,10 +730,12 @@ void LMObject::CreateTriOnlyAndApplyUVData ( void )
 		// 160718 - old code seems to include world position in the inverse (MUST mess up normals!)
 		// OR IT COULD BE THE WRONG NORMALS ARE BEING PASSED IN - rotate entity 270 degrees, see normals mess up!!
 		GGMATRIX matInvTransposedWorld;
-		GGMATRIX * pmatTransInvAbsoluteWorld = new GGMATRIX;
-		GGMatrixInverse( pmatTransInvAbsoluteWorld, NULL, &pFrame->matAbsoluteWorld );
-		GGMatrixTranspose( pmatTransInvAbsoluteWorld, pmatTransInvAbsoluteWorld );
-		GGMatrixInverse(&matInvTransposedWorld,&fDet,pmatTransInvAbsoluteWorld);
+		GGMATRIX matTransInvAbsoluteWorld;
+		GGMatrixInverse( &matTransInvAbsoluteWorld, NULL, &pFrame->matAbsoluteWorld );
+		GGMatrixTranspose( &matTransInvAbsoluteWorld, &matTransInvAbsoluteWorld );
+		GGMatrixInverse(&matInvTransposedWorld,&fDet,&matTransInvAbsoluteWorld);
+		const bool bHasValidUVStage = ( iStageForUV >= 0 && iStageForUV < 8 && cOffsetMap.dwTU[iStageForUV] > 0 && cOffsetMap.dwTV[iStageForUV] > 0 );
+		const bool bHasDiffuseUVStage = ( iStageForUV == 1 && cOffsetMap.dwTU[0] > 0 && cOffsetMap.dwTV[0] > 0 );
 		//GGMATRIX matInvNoTransWorld = pFrame->matAbsoluteWorld;
 		//matInvNoTransWorld._41 = 0;
 		//matInvNoTransWorld._42 = 0;
@@ -764,13 +789,16 @@ void LMObject::CreateTriOnlyAndApplyUVData ( void )
 					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwNY*4) ) ) = vecNorm.y;
 					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwNZ*4) ) ) = vecNorm.z;
 				}
-				if ( iStageForUV==1 )
+				if ( bHasDiffuseUVStage )
 				{
 					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTU[0]*4) ) ) = pPolyPtr->diffuseuv1[0];
 					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTV[0]*4) ) ) = pPolyPtr->diffuseuv1[1];
 				}
-				*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTU[iStageForUV]*4) ) ) = pPolyPtr->fU1;
-				*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTV[iStageForUV]*4) ) ) = pPolyPtr->fV1;
+				if ( bHasValidUVStage )
+				{
+					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTU[iStageForUV]*4) ) ) = pPolyPtr->fU1;
+					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTV[iStageForUV]*4) ) ) = pPolyPtr->fV1;
+				}
 				dwVertexIndex += dwFVFSize;
 
 				// vertex 1
@@ -810,13 +838,16 @@ void LMObject::CreateTriOnlyAndApplyUVData ( void )
 					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwNY*4) ) ) = vecNorm.y;
 					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwNZ*4) ) ) = vecNorm.z;
 				}
-				if ( iStageForUV==1 )
+				if ( bHasDiffuseUVStage )
 				{
 					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTU[0]*4) ) ) = pPolyPtr->diffuseuv2[0];
 					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTV[0]*4) ) ) = pPolyPtr->diffuseuv2[1];
 				}
-				*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTU[iStageForUV]*4) ) ) = pPolyPtr->fU2;
-				*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTV[iStageForUV]*4) ) ) = pPolyPtr->fV2;
+				if ( bHasValidUVStage )
+				{
+					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTU[iStageForUV]*4) ) ) = pPolyPtr->fU2;
+					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTV[iStageForUV]*4) ) ) = pPolyPtr->fV2;
+				}
 				dwVertexIndex += dwFVFSize;
 
 				// vertex 2
@@ -856,13 +887,16 @@ void LMObject::CreateTriOnlyAndApplyUVData ( void )
 					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwNY*4) ) ) = vecNorm.y;
 					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwNZ*4) ) ) = vecNorm.z;
 				}
-				if ( iStageForUV==1 )
+				if ( bHasDiffuseUVStage )
 				{
 					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTU[0]*4) ) ) = pPolyPtr->diffuseuv3[0];
 					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTV[0]*4) ) ) = pPolyPtr->diffuseuv3[1];
 				}
-				*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTU[iStageForUV]*4) ) ) = pPolyPtr->fU3;
-				*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTV[iStageForUV]*4) ) ) = pPolyPtr->fV3;
+				if ( bHasValidUVStage )
+				{
+					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTU[iStageForUV]*4) ) ) = pPolyPtr->fU3;
+					*( (float*) ( pVertexData + dwVertexIndex + (cOffsetMap.dwTV[iStageForUV]*4) ) ) = pPolyPtr->fV3;
+				}
 				dwVertexIndex += dwFVFSize;
 
 				// next poly

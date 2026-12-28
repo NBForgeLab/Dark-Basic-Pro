@@ -8,6 +8,8 @@
 #include "LMTexNode.h"
 #include "Light.h"
 #include "CollisionTreeLightmapper.h"
+#include <limits>
+#include <new>
 
 // Externs
 extern LPGGDEVICE				m_pD3D;
@@ -44,18 +46,13 @@ LMTexture::~LMTexture( )
 
 void LMTexture::New ( int sizeU, int sizeV )
 {
-	iSizeU = sizeU;
-	iSizeV = sizeV;
+	iSizeU = 0;
+	iSizeV = 0;
 	bEmpty = true;
-
-	ppTexLumel = (LumelLite**)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeU * sizeof(LPVOID));
-	DWORD dwLumelSize = sizeof(LumelLite);
-	for ( int i = 0; i < iSizeU; i++ ) ppTexLumel [ i ] = (LumelLite*)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeV * dwLumelSize);
-	pNodeSpace = new LMTexNode( 0, 0, sizeU, sizeV );
-
+	ppTexLumel = 0;
+	pNodeSpace = 0;
 	pNextLMTex = 0;
-	pNodeSpace->Finalise( );
-	
+
 	pPixels = 0;
 	iPitch = 0;
 	iWidth = 0;
@@ -65,15 +62,70 @@ void LMTexture::New ( int sizeU, int sizeV )
 	pTextureDDS = 0;
 
 	sprintf_s( pFilename, 255, "0" );
+
+	if ( !g_hLMHeap || sizeU <= 0 || sizeV <= 0 )
+	{
+		return;
+	}
+
+	const size_t uCount = static_cast<size_t>( sizeU );
+	const size_t vCount = static_cast<size_t>( sizeV );
+	const size_t dwLumelSize = sizeof( LumelLite );
+	if ( uCount > ( std::numeric_limits<size_t>::max )( ) / sizeof( LPVOID ) ||
+	     vCount > ( std::numeric_limits<size_t>::max )( ) / dwLumelSize )
+	{
+		return;
+	}
+
+	LumelLite** ppGrid = (LumelLite**)HeapAlloc( g_hLMHeap, HEAP_ZERO_MEMORY, uCount * sizeof( LPVOID ) );
+	if ( !ppGrid )
+	{
+		return;
+	}
+
+	for ( int i = 0; i < sizeU; i++ )
+	{
+		ppGrid [ i ] = (LumelLite*)HeapAlloc( g_hLMHeap, HEAP_ZERO_MEMORY, vCount * dwLumelSize );
+		if ( !ppGrid [ i ] )
+		{
+			for ( int j = 0; j < i; j++ )
+			{
+				HeapFree( g_hLMHeap, 0, ppGrid [ j ] );
+			}
+			HeapFree( g_hLMHeap, 0, ppGrid );
+			return;
+		}
+	}
+
+	LMTexNode* pRoot = new( std::nothrow ) LMTexNode( 0, 0, sizeU, sizeV );
+	if ( !pRoot )
+	{
+		for ( int i = 0; i < sizeU; i++ )
+		{
+			HeapFree( g_hLMHeap, 0, ppGrid [ i ] );
+		}
+		HeapFree( g_hLMHeap, 0, ppGrid );
+		return;
+	}
+
+	iSizeU = sizeU;
+	iSizeV = sizeV;
+	ppTexLumel = ppGrid;
+	pNodeSpace = pRoot;
+	pNodeSpace->Finalise( );
 }
 
 void LMTexture::Free ( )
 {
-	if ( ppTexLumel ) 
+	if ( ppTexLumel && g_hLMHeap )
 	{
-		for ( int i = 0; i < iSizeU; i++ ) HeapFree(g_hLMHeap, 0, ppTexLumel [ i ] );
+		for ( int i = 0; i < iSizeU; i++ )
+		{
+			if ( ppTexLumel [ i ] ) HeapFree(g_hLMHeap, 0, ppTexLumel [ i ] );
+		}
 		HeapFree(g_hLMHeap, 0, ppTexLumel );
 	}
+	ppTexLumel = 0;
 
 	/* 
 	if ( ppTexLumel ) 
@@ -83,7 +135,11 @@ void LMTexture::Free ( )
 	}
 	*/
 
-	if ( pNodeSpace ) delete pNodeSpace;
+	if ( pNodeSpace )
+	{
+		delete pNodeSpace;
+		pNodeSpace = 0;
+	}
 
 	//U75 - 060510 - new LM heap means we don't recurse deletes
 	//if ( pNextLMTex ) delete pNextLMTex;
@@ -96,6 +152,8 @@ int LMTexture::GetSizeV( ) { return iSizeV; }
 
 bool LMTexture::AddLMObject( LMObject *pLMObject )
 {
+	if ( !pLMObject || !pNodeSpace ) return false;
+
 	LMPolyGroup* pPoly = pLMObject->GetFirstGroup( );
 
 	//FILE* pData = GG_fopen("TextureData.txt","w");
@@ -161,8 +219,17 @@ bool LMTexture::AddLMObject( LMObject *pLMObject )
 		{
 			// U75 - 060510 - new LM heap
 			//pNextLMTex = new LMTexture( iSizeU, iSizeV );
+			if ( !g_hLMHeap ) return false;
 			pNextLMTex = (LMTexture*)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, sizeof(LMTexture));
+			if ( !pNextLMTex ) return false;
 			pNextLMTex->New( iSizeU, iSizeV );
+			if ( pNextLMTex->GetSizeU( ) <= 0 || pNextLMTex->GetSizeV( ) <= 0 )
+			{
+				pNextLMTex->Free( );
+				HeapFree( g_hLMHeap, 0, pNextLMTex );
+				pNextLMTex = 0;
+				return false;
+			}
 			return pNextLMTex->AddLMObject( pLMObject );
 		}
 	}
@@ -259,7 +326,7 @@ void LMTexture::CalculateLight( Light *pLightList, CollisionTreeLightmapper *pCo
 
 void LMTexture::SetLumel( int u, int v, float red, float green, float blue )
 {
-	if ( u < 0 || v < 0 || u >= iSizeU || v >= iSizeV ) return;
+	if ( !ppTexLumel || u < 0 || v < 0 || u >= iSizeU || v >= iSizeV || !ppTexLumel[u] ) return;
 
 	ppTexLumel[u][v].SetCol( red, green ,blue );
 }

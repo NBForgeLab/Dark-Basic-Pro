@@ -537,6 +537,51 @@ float LMPolyGroup::GetNewUsedSpace( LMPoly *pNewPoly )
 	return fTotalArea / fMainArea;
 }
 
+extern HANDLE g_hLMHeap;
+
+namespace
+{
+	template <typename T>
+	void FreeLMGrid( T**& ppGrid, int iSizeU )
+	{
+		if ( !ppGrid ) return;
+		if ( g_hLMHeap )
+		{
+			for ( int i = 0; i < iSizeU; i++ )
+			{
+				if ( ppGrid [ i ] ) HeapFree( g_hLMHeap, 0, ppGrid [ i ] );
+			}
+			HeapFree( g_hLMHeap, 0, ppGrid );
+		}
+		ppGrid = 0;
+	}
+
+	template <typename T>
+	T** AllocLMGrid( int iSizeU, int iSizeV )
+	{
+		if ( !g_hLMHeap || iSizeU <= 0 || iSizeV <= 0 ) return 0;
+		const size_t uCount = static_cast<size_t>( iSizeU );
+		const size_t vCount = static_cast<size_t>( iSizeV );
+		if ( uCount > static_cast<size_t>( -1 ) / sizeof( LPVOID ) ||
+		     vCount > static_cast<size_t>( -1 ) / sizeof( T ) )
+		{
+			return 0;
+		}
+		T** ppGrid = (T**)HeapAlloc( g_hLMHeap, HEAP_ZERO_MEMORY, uCount * sizeof( LPVOID ) );
+		if ( !ppGrid ) return 0;
+		for ( int i = 0; i < iSizeU; i++ )
+		{
+			ppGrid [ i ] = (T*)HeapAlloc( g_hLMHeap, HEAP_ZERO_MEMORY, vCount * sizeof( T ) );
+			if ( !ppGrid [ i ] )
+			{
+				FreeLMGrid( ppGrid, i );
+				return 0;
+			}
+		}
+		return ppGrid;
+	}
+}
+
 void LMPolyGroup::SetLocalValues( const Light *pLightList, const CollisionTreeLightmapper *pColTree, int iBlur, bool bIgnoreNormals )
 {
 	pLocalLightList = pLightList;
@@ -544,14 +589,8 @@ void LMPolyGroup::SetLocalValues( const Light *pLightList, const CollisionTreeLi
 	iLocalBlur = iBlur;
 	m_bIgnoreNormals = bIgnoreNormals;
 
-	if ( ppLumel ) 
-	{
-		for ( int i = 0; i < iSizeU; i++ ) HeapFree(g_hLMHeap, 0, ppLumel [ i ] );
-		HeapFree(g_hLMHeap, 0, ppLumel );
-		ppLumel = 0;
-	}
-	ppLumel = (Lumel**)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeU * sizeof(LPVOID));
-	for ( int i = 0; i < iSizeU; i++ ) ppLumel [ i ] = (Lumel*)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeV * sizeof(Lumel));
+	FreeLMGrid( ppLumel, iSizeU );
+	ppLumel = AllocLMGrid<Lumel>( iSizeU, iSizeV );
 }
 
 void LMPolyGroup::CalculateLight( const Light *pLightList, const CollisionTreeLightmapper *pColTree, int iBlur, bool bIgnoreNormals )
@@ -588,36 +627,28 @@ void LMPolyGroup::CalculateLight( const Light *pLightList, const CollisionTreeLi
 	}
 
 	//create outside thread heap
-	
-	if ( ppLumel ) 
-	{
-		for ( int i = 0; i < iSizeU; i++ ) HeapFree(g_hLMHeap, 0, ppLumel [ i ] );
-		HeapFree(g_hLMHeap, 0, ppLumel );
-		ppLumel = 0;
-	}
-	ppLumel = (Lumel**)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeU * sizeof(LPVOID));
-	for ( int i = 0; i < iSizeU; i++ ) ppLumel [ i ] = (Lumel*)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeV * sizeof(Lumel));
+	FreeLMGrid( ppLumel, iSizeU );
+	FreeLMGrid( ppColour, iSizeU );
+	FreeLMGrid( ppShadow, iSizeU );
 
-	ppColour = (Lumel**)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeU * sizeof(LPVOID));
-	for ( int i = 0; i < iSizeU; i++ ) ppColour [ i ] = (Lumel*)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeV * sizeof(Lumel));
-	//ppColour = new Lumel* [ iSizeU ];
-	//for ( int u = 0; u < iSizeU; u++ ) ppColour [ u ] = new Lumel [ iSizeV ];
-
-	ppShadow = (float**)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeU * sizeof(LPVOID));
-	for ( int i = 0; i < iSizeU; i++ ) ppShadow [ i ] = (float*)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeV * sizeof(float));
-	//ppShadow = new float* [ iSizeU ];
-	//for ( int u = 0; u < iSizeU; u++ ) ppShadow [ u ] = new float [ iSizeV ];
+	ppLumel = AllocLMGrid<Lumel>( iSizeU, iSizeV );
+	ppColour = AllocLMGrid<Lumel>( iSizeU, iSizeV );
+	ppShadow = AllocLMGrid<float>( iSizeU, iSizeV );
 
 	//use lumel structure to store position and normal data
-	Lumel **ppPosition = (Lumel**)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeU * sizeof(LPVOID));
-	for ( int i = 0; i < iSizeU; i++ ) ppPosition [ i ] = (Lumel*)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeV * sizeof(Lumel));
-	//Lumel **ppPosition = new Lumel* [ iSizeU ];
-	//for ( int u = 0; u < iSizeU; u++ ) ppPosition [ u ] = new Lumel [ iSizeV ];
+	Lumel **ppPosition = AllocLMGrid<Lumel>( iSizeU, iSizeV );
+	Lumel **ppNormal = AllocLMGrid<Lumel>( iSizeU, iSizeV );
 
-	Lumel **ppNormal = (Lumel**)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeU * sizeof(LPVOID));
-	for ( int i = 0; i < iSizeU; i++ ) ppNormal [ i ] = (Lumel*)HeapAlloc(g_hLMHeap, HEAP_ZERO_MEMORY, iSizeV * sizeof(Lumel));
-	//Lumel **ppNormal = new Lumel* [ iSizeU ];
-	//for ( int u = 0; u < iSizeU; u++ ) ppNormal [ u ] = new Lumel [ iSizeV ];
+	if ( !ppLumel || !ppColour || !ppShadow || !ppPosition || !ppNormal )
+	{
+		FreeLMGrid( ppPosition, iSizeU );
+		FreeLMGrid( ppNormal, iSizeU );
+		FreeLMGrid( ppShadow, iSizeU );
+		FreeLMGrid( ppColour, iSizeU );
+		FreeLMGrid( ppLumel, iSizeU );
+		if ( pWeights ) delete [] pWeights;
+		return;
+	}
 
 	float fRed=0, fGreen=0, fBlue=0;
 	float fPosX=0, fPosY=0, fPosZ=0;
@@ -1042,6 +1073,8 @@ void LMPolyGroup::CalculateLight( const Light *pLightList, const CollisionTreeLi
 
 void LMPolyGroup::ApplyToTexture( LMTexture *pTexture )
 {
+	if ( !pTexture || !ppLumel ) return;
+
 	int iOffsetU = iStartU - iPixelBorder;
 	int iOffsetV = iStartV - iPixelBorder;
 
@@ -1052,12 +1085,7 @@ void LMPolyGroup::ApplyToTexture( LMTexture *pTexture )
 			pTexture->SetLumel( u + iOffsetU, v + iOffsetV, ppLumel[u][v].GetColR( ), ppLumel[u][v].GetColG( ), ppLumel[u][v].GetColB( ) );
 		}
 	}
-	if ( ppLumel ) 
-	{
-		for ( int i = 0; i < iSizeU; i++ ) HeapFree(g_hLMHeap, 0, ppLumel [ i ] );
-		HeapFree(g_hLMHeap, 0, ppLumel );
-		ppLumel = 0;
-	}
+	FreeLMGrid( ppLumel, iSizeU );
 }
 
 void LMPolyGroup::CalculateTexUV( int iTexSizeU, int iTexSizeV )

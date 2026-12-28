@@ -9,7 +9,7 @@
 // owning .cpp includes it via its own relative path).
 
 // Forward declarations for overloads the wrapper TU cannot otherwise name (sibling headers, harvested definitions). Each selected overload gets its own declaration.
-LPSTR LMGetStatus();
+LPSTR LMGetStatus_DBP(DWORD_PTR);
 extern void LMBuildLightMaps(int, float, int, int);
 float LMGetPercent();
 int LMBuildLightMapsCycle();
@@ -197,10 +197,10 @@ static DbpStatus LM_Get_Percent_Invoke(const DbpCallContext* ctx,
 static DbpStatus LM_Get_Status_Invoke(const DbpCallContext* ctx,
                                     const DbpValue* args,
                                     DbpValue* ret) {
-    (void)ctx;
     (void)args;
     ret->type = kDbpString;
-    ret->as.str = reinterpret_cast<DbpStringHandle>(LMGetStatus());
+    ret->as.str = reinterpret_cast<DbpStringHandle>(
+        LMGetStatus_DBP(ctx ? ctx->oldDestStr : 0));
     return kDbpOk;
 }
 static DbpStatus LM_Get_Complete_Invoke(const DbpCallContext* ctx,
