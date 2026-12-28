@@ -48,5 +48,4 @@ target_link_libraries(dbp_plugin_system PRIVATE
     wbemuuid
     user32
     gdi32
-    advapi32
 )

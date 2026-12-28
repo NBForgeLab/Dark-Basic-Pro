@@ -63,7 +63,7 @@ static const DbpCommandDesc kMultiplayerPlusCommands[] = {
     {"MULTIPLAYER SEND MESSAGE FLOAT", "FL", kDbpVoid, "", &MULTIPLAYER_SEND_MESSAGE_FLOAT_2_Invoke, 0, 0}, // legacy: ?MultiplayerSendMessageFloat@@YAXMH@Z
     {"MULTIPLAYER SEND MESSAGE STRING", "SL", kDbpVoid, "", &MULTIPLAYER_SEND_MESSAGE_STRING_2_Invoke, 0, 0}, // legacy: ?MultiplayerSendMessageString@@YAXPEADH@Z
     {"MULTIPLAYER SEND MESSAGE MEMBLOCK", "LL", kDbpVoid, "", &MULTIPLAYER_SEND_MESSAGE_MEMBLOCK_2_Invoke, 0, 0}, // legacy: ?MultiplayerSendMessageMemblock@@YAXHH@Z
-    {"MULTIPLAYER GET IP ADDRESS", "", kDbpString, "", &MULTIPLAYER_GET_IP_ADDRESS_Invoke, 0, 0}, // legacy: ?MultiplayerGetIPAddress@@YA_KXZ
+    {"MULTIPLAYER GET IP ADDRESS", "", kDbpString, "", &MULTIPLAYER_GET_IP_ADDRESS_Invoke, 0, 0}, // legacy: ?MultiplayerGetIPAddress@@YA_K_K@Z
     {"MULTIPLAYER GET CONNECTION", "", kDbpInt32, "", &MULTIPLAYER_GET_CONNECTION_Invoke, 0, 0}, // legacy: ?MultiplayerGetConnection@@YAHXZ
     {"MULTIPLAYER START VOICE SERVER", "", kDbpVoid, "", &MULTIPLAYER_START_VOICE_SERVER_Invoke, 0, 0}, // legacy: ?MultiplayerStartVoiceServer@@YAXXZ
     {"MULTIPLAYER GET QUEUE SIZE", "L", kDbpInt32, "", &MULTIPLAYER_GET_QUEUE_SIZE_Invoke, 0, 0}, // legacy: ?MultiplayerGetQueueSize@@YAHH@Z

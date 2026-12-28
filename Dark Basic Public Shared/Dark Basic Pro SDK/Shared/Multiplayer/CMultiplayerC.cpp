@@ -92,7 +92,8 @@ DBPRO_GLOBAL bool gbNetDataExists=false;
 DBPRO_GLOBAL int gdwNetDataType=0;
 DBPRO_GLOBAL DWORD gdwNetDataPlayerFrom=0;
 DBPRO_GLOBAL DWORD gdwNetDataPlayerTo=0;
-DBPRO_GLOBAL DWORD gpNetDataDWORD=NULL;
+DBPRO_GLOBAL DWORD gNetScalarBits=0;
+DBPRO_GLOBAL char* gpNetDataDWORD=nullptr;
 DBPRO_GLOBAL DWORD gpNetDataDWORDSize=0;
 DBPRO_GLOBAL int gPlayerIDDatabase[256];
 DBPRO_GLOBAL bool gbPlayerIDDatabaseFlagged[256];
@@ -1063,7 +1064,7 @@ DARKSDK void GetNetMsg(void)
 				// Remove old data
 				if(gdwNetDataType>=3 && gpNetDataDWORD)
 				{
-					delete (char*)gpNetDataDWORD;
+					delete[] gpNetDataDWORD;
 					gpNetDataDWORD=NULL;
 				}
 
@@ -1077,17 +1078,17 @@ DARKSDK void GetNetMsg(void)
 				switch(gdwNetDataType)
 				{
 					case 1 : // Integer
-						memcpy((int*)&gpNetDataDWORD, &packet.pMsg->msg, 4);
+						memcpy(&gNetScalarBits, &packet.pMsg->msg, sizeof(gNetScalarBits));
 						break;
 
 					case 2 : // Float
-						memcpy((float*)&gpNetDataDWORD, &packet.pMsg->msg, 4);
+						memcpy(&gNetScalarBits, &packet.pMsg->msg, sizeof(gNetScalarBits));
 						break;
 
 					case 3 : // String
 						if(packet.pMsg->size>0)
 						{
-							gpNetDataDWORD=(DWORD)new char[packet.pMsg->size];
+							gpNetDataDWORD=new char[packet.pMsg->size];
 							memcpy((char*)gpNetDataDWORD, &packet.pMsg->msg, packet.pMsg->size);
 						}
 						break;
@@ -1096,7 +1097,7 @@ DARKSDK void GetNetMsg(void)
 						gpNetDataDWORDSize=packet.pMsg->size;
 						if(gpNetDataDWORDSize>0)
 						{
-							gpNetDataDWORD=(DWORD)new char[gpNetDataDWORDSize];
+							gpNetDataDWORD=new char[gpNetDataDWORDSize];
 							memcpy((char*)gpNetDataDWORD, &packet.pMsg->msg, gpNetDataDWORDSize);
 						}
 						break;
@@ -1108,7 +1109,7 @@ DARKSDK void GetNetMsg(void)
 						gpNetDataDWORDSize=packet.pMsg->size;
 						if(gpNetDataDWORDSize>0)
 						{
-							gpNetDataDWORD=(DWORD)new char[gpNetDataDWORDSize];
+							gpNetDataDWORD=new char[gpNetDataDWORDSize];
 							memcpy((char*)gpNetDataDWORD, &packet.pMsg->msg, gpNetDataDWORDSize);
 						}
 						break;
@@ -1164,14 +1165,14 @@ DARKSDK int NetMsgPlayerTo(void)
 DARKSDK int NetMsgInteger(void)
 {
 	if(gdwNetDataType==1)
-		return *(int*)&gpNetDataDWORD;
+		return static_cast<int>(gNetScalarBits);
 
 	return 0;
 }
 
 DARKSDK DWORD NetMsgFloat(void)
 {
-	if(gdwNetDataType==2) return gpNetDataDWORD;
+	if(gdwNetDataType==2) return gNetScalarBits;
 	return 0;
 }
 
@@ -1186,7 +1187,7 @@ DARKSDK DWORD_PTR NetMsgString( DWORD_PTR pDestStr)
 	LPSTR pReturnString=GetReturnStringFromWorkString();
 
 	// mike - 250604 - clear
-	delete (char*)gpNetDataDWORD;
+	delete[] gpNetDataDWORD;
 	gpNetDataDWORD = NULL;
 
 	return (DWORD_PTR)pReturnString;
@@ -1213,7 +1214,7 @@ DARKSDK void NetMsgMemblock(int mbi)
 					memcpy(pMemblockData, (char*)gpNetDataDWORD, gpNetDataDWORDSize);
 
 					// mike - 250604 - clear
-					delete (char*)gpNetDataDWORD;
+					delete[] gpNetDataDWORD;
 					gpNetDataDWORD = NULL;
 				}
 				else

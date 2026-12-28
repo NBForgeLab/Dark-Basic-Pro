@@ -47,6 +47,9 @@ protected:
 			return true;
 		}
 
+		if (size <= m_Capacity && m_Array)
+			return true;
+
 		size = AlignSize(size);
 
 		if (!m_Array)
@@ -72,8 +75,12 @@ public:
 	: m_Capacity(0), m_Length(0), m_Array(nullptr), m_Lock()
 	{
 	}
+	TArray(const TArray&) = delete;
+	TArray& operator=(const TArray&) = delete;
+
 	inline ~TArray()
 	{
+		free(m_Array);
 	}
 
 	inline CLock &GetLock() const

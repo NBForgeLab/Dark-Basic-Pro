@@ -839,6 +839,47 @@ TEST(PluginDescriptorLiveTest, LightPluginExposesV1Descriptor) {
     FreeLibrary(mod);
 }
 
+TEST(PluginDescriptorLiveTest, MultiplayerIpReleasesPreviousDestination) {
+    HMODULE mod = LoadNamedPluginForAbiTest("plugins/DBProMultiplayerPlusDebug.dll",
+                                            "DBProMultiplayerPlusDebug.dll");
+    ASSERT_NE(mod, nullptr);
+    const auto* desc = LoadV1DescriptorForAbiTest(mod, "DBProMultiplayerPlusDebug.dll");
+    ASSERT_NE(desc, nullptr);
+    auto receive = reinterpret_cast<void (*)(void*)>(
+        GetProcAddress(mod, "?ReceiveCoreDataPtr@@YAXPEAX@Z"));
+    ASSERT_NE(receive, nullptr);
+    dbp::plugin::PluginManager mgr;
+    ASSERT_TRUE(mgr.RegisterDescriptor("DBProMultiplayerPlusDebug.dll", desc).has_value());
+    const auto* cmd = mgr.ResolveCallToken("DBP1:MultiplayerPlus:MULTIPLAYER GET IP ADDRESS::S");
+    ASSERT_NE(cmd, nullptr);
+
+    static char previous[] = "previous";
+    static char replacement[1024];
+    static int releases;
+    releases = 0;
+    GlobStruct core{};
+    core.CreateDeleteString = [](DWORD_PTR* slot, DWORD size) {
+        if (size == 0) {
+            EXPECT_EQ(*slot, reinterpret_cast<DWORD_PTR>(previous));
+            ++releases;
+            *slot = 0;
+        } else {
+            ASSERT_LE(size, sizeof(replacement));
+            *slot = reinterpret_cast<DWORD_PTR>(replacement);
+        }
+    };
+    DbpCallContext ctx{};
+    ctx.oldDestStr = reinterpret_cast<DWORD_PTR>(previous);
+    DbpValue result{};
+    receive(&core);
+    EXPECT_EQ(cmd->invoke(&ctx, nullptr, &result), kDbpOk);
+    receive(nullptr);
+    EXPECT_EQ(releases, 1);
+    EXPECT_EQ(result.type, kDbpString);
+    EXPECT_EQ(result.as.str, reinterpret_cast<DWORD_PTR>(replacement));
+    FreeLibrary(mod);
+}
+
 TEST(PluginDescriptorLiveTest, MultiplayerPlusPluginExposesV1Descriptor) {
     HMODULE mod = LoadNamedPluginForAbiTest("plugins/DBProMultiplayerPlusDebug.dll",
                                             "DBProMultiplayerPlusDebug.dll");

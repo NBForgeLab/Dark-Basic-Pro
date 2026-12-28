@@ -58,6 +58,14 @@ fs::path ResolveSystemDllPath() {
         overridePath && *overridePath) {
         return fs::path(overridePath);
     }
+    // CTest and direct runs can have different working directories.
+    wchar_t executable[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+    if (length && length < MAX_PATH) {
+        const auto sibling = fs::path(executable).parent_path() / "plugins" / "DBProSystemDebug.dll";
+        if (fs::is_regular_file(sibling))
+            return sibling;
+    }
     const fs::path candidates[] = {
         fs::path("plugins") / "DBProSystemDebug.dll",
         fs::path("DBProSystemDebug.dll"),

@@ -14,12 +14,16 @@
 
 #include <gtest/gtest.h>
 #include <windows.h>
+#include <d3d9.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <vector>
 
+#include "DBOData.h"
 #include "globstruct.h"
 
 namespace fs = std::filesystem;
@@ -711,4 +715,386 @@ TEST(Basic3DShaderBoundsTest, ValidBoundarySlotsAndStreamPosOneBasedGuard) {
     b3d.pixelShaders[kMaxVertexShaders - 1] = savedPsLast;
     *b3d.pickResult = savedPick;
     *b3d.nodeTreeSubDivCount = savedSubDiv;
+}
+
+namespace {
+
+constexpr DWORD kMaxTextureCount = 8;
+
+struct RecordingD3D9Device final : public IDirect3DDevice9 {
+    std::vector<DWORD> samplerStages;
+    std::vector<std::pair<DWORD, DWORD>> colorOps;  // (stage, value)
+    std::vector<DWORD> restoredMagStages;
+    DWORD maxStageSeen = 0;
+    bool anyStageOutOfRange = false;
+
+    void RecordStage(DWORD stage) {
+        if (stage > maxStageSeen) maxStageSeen = stage;
+        if (stage >= kMaxTextureCount) anyStageOutOfRange = true;
+    }
+
+    void Clear() {
+        samplerStages.clear();
+        colorOps.clear();
+        restoredMagStages.clear();
+        maxStageSeen = 0;
+        anyStageOutOfRange = false;
+    }
+
+    // IUnknown
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void**) override { return E_NOINTERFACE; }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+
+    // IDirect3DDevice9 (only SetSamplerState / SetTextureStageState record state)
+    HRESULT STDMETHODCALLTYPE TestCooperativeLevel() override { return S_OK; }
+    UINT STDMETHODCALLTYPE GetAvailableTextureMem() override { return 0; }
+    HRESULT STDMETHODCALLTYPE EvictManagedResources() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetDirect3D(IDirect3D9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetDeviceCaps(D3DCAPS9*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetDisplayMode(UINT, D3DDISPLAYMODE*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetCursorProperties(UINT, UINT, IDirect3DSurface9*) override { return S_OK; }
+    void STDMETHODCALLTYPE SetCursorPosition(int, int, DWORD) override {}
+    BOOL STDMETHODCALLTYPE ShowCursor(BOOL) override { return FALSE; }
+    HRESULT STDMETHODCALLTYPE CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS*, IDirect3DSwapChain9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetSwapChain(UINT, IDirect3DSwapChain9**) override { return E_NOTIMPL; }
+    UINT STDMETHODCALLTYPE GetNumberOfSwapChains() override { return 0; }
+    HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Present(const RECT*, const RECT*, HWND, const RGNDATA*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT, UINT, D3DBACKBUFFER_TYPE, IDirect3DSurface9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetRasterStatus(UINT, D3DRASTER_STATUS*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetDialogBoxMode(BOOL) override { return S_OK; }
+    void STDMETHODCALLTYPE SetGammaRamp(UINT, DWORD, const D3DGAMMARAMP*) override {}
+    void STDMETHODCALLTYPE GetGammaRamp(UINT, D3DGAMMARAMP*) override {}
+    HRESULT STDMETHODCALLTYPE CreateTexture(UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture9**, HANDLE*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CreateVolumeTexture(UINT, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DVolumeTexture9**, HANDLE*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CreateCubeTexture(UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DCubeTexture9**, HANDLE*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CreateVertexBuffer(UINT, DWORD, DWORD, D3DPOOL, IDirect3DVertexBuffer9**, HANDLE*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CreateIndexBuffer(UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DIndexBuffer9**, HANDLE*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CreateRenderTarget(UINT, UINT, D3DFORMAT, D3DMULTISAMPLE_TYPE, DWORD, BOOL, IDirect3DSurface9**, HANDLE*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CreateDepthStencilSurface(UINT, UINT, D3DFORMAT, D3DMULTISAMPLE_TYPE, DWORD, BOOL, IDirect3DSurface9**, HANDLE*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE UpdateSurface(IDirect3DSurface9*, const RECT*, IDirect3DSurface9*, const POINT*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE UpdateTexture(IDirect3DBaseTexture9*, IDirect3DBaseTexture9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetRenderTargetData(IDirect3DSurface9*, IDirect3DSurface9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetFrontBufferData(UINT, IDirect3DSurface9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE StretchRect(IDirect3DSurface9*, const RECT*, IDirect3DSurface9*, const RECT*, D3DTEXTUREFILTERTYPE) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE ColorFill(IDirect3DSurface9*, const RECT*, D3DCOLOR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE CreateOffscreenPlainSurface(UINT, UINT, D3DFORMAT, D3DPOOL, IDirect3DSurface9**, HANDLE*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetRenderTarget(DWORD, IDirect3DSurface9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetRenderTarget(DWORD, IDirect3DSurface9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetDepthStencilSurface(IDirect3DSurface9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetDepthStencilSurface(IDirect3DSurface9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE BeginScene() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE EndScene() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Clear(DWORD, const D3DRECT*, DWORD, D3DCOLOR, float, DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetTransform(D3DTRANSFORMSTATETYPE, const D3DMATRIX*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetTransform(D3DTRANSFORMSTATETYPE, D3DMATRIX*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE MultiplyTransform(D3DTRANSFORMSTATETYPE, const D3DMATRIX*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetViewport(const D3DVIEWPORT9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetViewport(D3DVIEWPORT9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetMaterial(const D3DMATERIAL9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetMaterial(D3DMATERIAL9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetLight(DWORD, const D3DLIGHT9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetLight(DWORD, D3DLIGHT9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE LightEnable(DWORD, BOOL) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetLightEnable(DWORD, BOOL*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetClipPlane(DWORD, const float*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetClipPlane(DWORD, float*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE, DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetRenderState(D3DRENDERSTATETYPE, DWORD*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE, IDirect3DStateBlock9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE BeginStateBlock() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE EndStateBlock(IDirect3DStateBlock9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetClipStatus(const D3DCLIPSTATUS9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetClipStatus(D3DCLIPSTATUS9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetTexture(DWORD, IDirect3DBaseTexture9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetTexture(DWORD, IDirect3DBaseTexture9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetTextureStageState(DWORD, D3DTEXTURESTAGESTATETYPE, DWORD*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD value) override {
+        RecordStage(stage);
+        if (type == D3DTSS_COLOROP) {
+            colorOps.emplace_back(stage, value);
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetSamplerState(DWORD, D3DSAMPLERSTATETYPE, DWORD*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetSamplerState(DWORD sampler, D3DSAMPLERSTATETYPE type, DWORD) override {
+        RecordStage(sampler);
+        if (type == D3DSAMP_MAGFILTER) {
+            restoredMagStages.push_back(sampler);
+        }
+        if (std::find(samplerStages.begin(), samplerStages.end(), sampler) == samplerStages.end()) {
+            samplerStages.push_back(sampler);
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE ValidateDevice(DWORD*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetPaletteEntries(UINT, const PALETTEENTRY*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetPaletteEntries(UINT, PALETTEENTRY*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetCurrentTexturePalette(UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetCurrentTexturePalette(UINT*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetScissorRect(const RECT*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetScissorRect(RECT*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetSoftwareVertexProcessing(BOOL) override { return S_OK; }
+    BOOL STDMETHODCALLTYPE GetSoftwareVertexProcessing() override { return FALSE; }
+    HRESULT STDMETHODCALLTYPE SetNPatchMode(float) override { return S_OK; }
+    float STDMETHODCALLTYPE GetNPatchMode() override { return 0.0f; }
+    HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE, UINT, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE, UINT, const void*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT, const void*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE ProcessVertices(UINT, UINT, UINT, IDirect3DVertexBuffer9*, IDirect3DVertexDeclaration9*, DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE CreateVertexDeclaration(const D3DVERTEXELEMENT9*, IDirect3DVertexDeclaration9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetVertexDeclaration(IDirect3DVertexDeclaration9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetVertexDeclaration(IDirect3DVertexDeclaration9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetFVF(DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetFVF(DWORD*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CreateVertexShader(const DWORD*, IDirect3DVertexShader9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetVertexShader(IDirect3DVertexShader9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetVertexShader(IDirect3DVertexShader9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetVertexShaderConstantF(UINT, const float*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetVertexShaderConstantF(UINT, float*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetVertexShaderConstantI(UINT, const int*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetVertexShaderConstantI(UINT, int*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetVertexShaderConstantB(UINT, const BOOL*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetVertexShaderConstantB(UINT, BOOL*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetStreamSource(UINT, IDirect3DVertexBuffer9*, UINT, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetStreamSource(UINT, IDirect3DVertexBuffer9**, UINT*, UINT*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetStreamSourceFreq(UINT, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetStreamSourceFreq(UINT, UINT*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetIndices(IDirect3DIndexBuffer9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetIndices(IDirect3DIndexBuffer9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CreatePixelShader(const DWORD*, IDirect3DPixelShader9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DPixelShader9*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetPixelShader(IDirect3DPixelShader9**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetPixelShaderConstantF(UINT, const float*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetPixelShaderConstantF(UINT, float*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetPixelShaderConstantI(UINT, const int*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetPixelShaderConstantI(UINT, int*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetPixelShaderConstantB(UINT, const BOOL*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetPixelShaderConstantB(UINT, BOOL*, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE DrawRectPatch(UINT, const float*, const D3DRECTPATCH_INFO*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE DrawTriPatch(UINT, const float*, const D3DTRIPATCH_INFO*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE DeletePatch(UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE CreateQuery(D3DQUERYTYPE, IDirect3DQuery9**) override { return E_NOTIMPL; }
+};
+
+struct Basic3DObjectManagerSymbols {
+    HMODULE module = nullptr;
+    void* objectManager = nullptr;
+    IDirect3DDevice9** d3dDevice = nullptr;
+    bool (*setMeshTextureStates)(void*, sMesh*) = nullptr;
+    bool (*postDrawRestores)(void*) = nullptr;
+    int (*getLimbTextureEx)(int, int, int) = nullptr;
+    void* objectListPtrSlot = nullptr;
+    int* objectListCountSlot = nullptr;
+
+    ~Basic3DObjectManagerSymbols() {
+        if (module) FreeLibrary(module);
+    }
+};
+
+bool LoadBasic3DObjectManagerSymbols(Basic3DObjectManagerSymbols& out) {
+    const fs::path dllPath = ResolveBasic3DDllPath();
+    EXPECT_TRUE(fs::exists(dllPath)) << "Missing: " << dllPath.string();
+    if (!fs::exists(dllPath)) return false;
+
+    out.module = LoadLibraryA(dllPath.string().c_str());
+    EXPECT_NE(out.module, nullptr) << "LoadLibrary failed for " << dllPath.string();
+    if (!out.module) return false;
+
+    out.objectManager = reinterpret_cast<void*>(
+        GetProcAddress(out.module, "?m_ObjectManager@@3VCObjectManager@@A"));
+    out.d3dDevice = reinterpret_cast<IDirect3DDevice9**>(
+        GetProcAddress(out.module, "?m_pD3D@@3PEAUIDirect3DDevice9@@EA"));
+    out.setMeshTextureStates = reinterpret_cast<bool (*)(void*, sMesh*)>(
+        GetProcAddress(out.module, "?SetMeshTextureStates@CObjectManager@@QEAA_NPEAUsMesh@@@Z"));
+    out.postDrawRestores = reinterpret_cast<bool (*)(void*)>(
+        GetProcAddress(out.module, "?PostDrawRestores@CObjectManager@@QEAA_NXZ"));
+    out.getLimbTextureEx = reinterpret_cast<int (*)(int, int, int)>(
+        GetProcAddress(out.module, "?GetLimbTextureEx@@YAHHHH@Z"));
+    out.objectListPtrSlot = reinterpret_cast<void*>(
+        GetProcAddress(out.module, "?g_ObjectList@@3PEAPEAUsObject@@EA"));
+    out.objectListCountSlot = reinterpret_cast<int*>(
+        GetProcAddress(out.module, "?g_iObjectListCount@@3HA"));
+
+    EXPECT_NE(out.objectManager, nullptr);
+    EXPECT_NE(out.d3dDevice, nullptr);
+    EXPECT_NE(out.setMeshTextureStates, nullptr);
+    EXPECT_NE(out.postDrawRestores, nullptr);
+    EXPECT_NE(out.getLimbTextureEx, nullptr);
+    EXPECT_NE(out.objectListPtrSlot, nullptr);
+    EXPECT_NE(out.objectListCountSlot, nullptr);
+    return out.objectManager && out.d3dDevice && out.setMeshTextureStates &&
+           out.postDrawRestores && out.getLimbTextureEx &&
+           out.objectListPtrSlot && out.objectListCountSlot;
+}
+
+DWORD CallSetMeshTextureStatesWithSeh(bool (*fn)(void*, sMesh*), void* mgr, sMesh* mesh, bool* outRet) {
+    __try {
+        *outRet = fn(mgr, mesh);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+}
+
+DWORD CallGetLimbTextureExWithSeh(int (*fn)(int, int, int), int id, int limb, int stage, int* outRet) {
+    __try {
+        *outRet = fn(id, limb, stage);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+}
+
+}  // namespace
+
+TEST(Basic3DTextureStatesTest, ClampsTextureCountAndSkipsOutOfRangeStages) {
+    Basic3DObjectManagerSymbols b3d;
+    ASSERT_TRUE(LoadBasic3DObjectManagerSymbols(b3d));
+
+    RecordingD3D9Device mock;
+    IDirect3DDevice9* savedDevice = *b3d.d3dDevice;
+    *b3d.d3dDevice = &mock;
+
+    alignas(sMesh) unsigned char meshBuf[sizeof(sMesh)]{};
+    auto* mesh = reinterpret_cast<sMesh*>(meshBuf);
+    alignas(sTexture) unsigned char texBuf[sizeof(sTexture) * 12]{};
+    auto* textures = reinterpret_cast<sTexture*>(texBuf);
+
+    for (DWORD i = 0; i < 12; ++i) {
+        textures[i].dwStage = i;
+        textures[i].dwBlendMode = D3DTOP_MODULATE;
+        textures[i].dwBlendArg1 = D3DTA_TEXTURE;
+        textures[i].dwBlendArg2 = D3DTA_DIFFUSE;
+    }
+
+    // 1. dwTextureCount > MAXTEXTURECOUNT (12 > 8): must clamp to stages 0..7.
+    mesh->dwTextureCount = 12;
+    mesh->pTextures = textures;
+    bool ret12 = false;
+    mock.Clear();
+    const DWORD exc12 = CallSetMeshTextureStatesWithSeh(b3d.setMeshTextureStates, b3d.objectManager, mesh, &ret12);
+    const bool oob12 = mock.anyStageOutOfRange;
+    const DWORD maxStage12 = mock.maxStageSeen;
+
+    // 2. Null pTextures with non-zero dwTextureCount must not crash.
+    mesh->dwTextureCount = 2;
+    mesh->pTextures = nullptr;
+    bool retNull = false;
+    mock.Clear();
+    const DWORD excNull = CallSetMeshTextureStatesWithSeh(b3d.setMeshTextureStates, b3d.objectManager, mesh, &retNull);
+
+    // 3. Stage >= MAXTEXTURECOUNT (12) inside an in-range entry must be skipped.
+    textures[0].dwStage = 12;
+    mesh->dwTextureCount = 1;
+    mesh->pTextures = textures;
+    bool retBadStage = false;
+    mock.Clear();
+    const DWORD excBadStage = CallSetMeshTextureStatesWithSeh(b3d.setMeshTextureStates, b3d.objectManager, mesh, &retBadStage);
+    const bool oobBadStage = mock.anyStageOutOfRange;
+    textures[0].dwStage = 0;
+
+    // 4. Transition from 8 textures -> 1 texture must disable stages 1..7 (including stage 7).
+    mesh->dwTextureCount = 8;
+    mesh->pTextures = textures;
+    bool ret8 = false;
+    mock.Clear();
+    (void)CallSetMeshTextureStatesWithSeh(b3d.setMeshTextureStates, b3d.objectManager, mesh, &ret8);
+
+    mesh->dwTextureCount = 1;
+    bool ret1 = false;
+    mock.Clear();
+    (void)CallSetMeshTextureStatesWithSeh(b3d.setMeshTextureStates, b3d.objectManager, mesh, &ret1);
+    const bool disabledStage7 = std::find(
+        mock.colorOps.begin(), mock.colorOps.end(),
+        std::make_pair(DWORD{7}, DWORD{D3DTOP_DISABLE})) != mock.colorOps.end();
+
+    // 5. PostDrawRestores must restore all MAXTEXTURECOUNT (0..7), including stage 7.
+    mock.Clear();
+    const bool restored = b3d.postDrawRestores(b3d.objectManager);
+    const bool restoredStage7 = std::find(
+        mock.restoredMagStages.begin(), mock.restoredMagStages.end(), DWORD{7}) != mock.restoredMagStages.end();
+
+    // Reset cached stage count and restore D3D pointer before assertions.
+    mesh->dwTextureCount = 0;
+    mesh->pTextures = nullptr;
+    bool retReset = false;
+    (void)CallSetMeshTextureStatesWithSeh(b3d.setMeshTextureStates, b3d.objectManager, mesh, &retReset);
+    *b3d.d3dDevice = savedDevice;
+
+    EXPECT_EQ(exc12, 0u);
+    EXPECT_TRUE(ret12);
+    EXPECT_FALSE(oob12) << "SetMeshTextureStates touched stage " << maxStage12 << " (>= MAXTEXTURECOUNT=8)";
+    EXPECT_LE(maxStage12, kMaxTextureCount - 1);
+
+    EXPECT_EQ(excNull, 0u) << "SetMeshTextureStates crashed with null pTextures and dwTextureCount=2";
+    EXPECT_TRUE(retNull);
+
+    EXPECT_EQ(excBadStage, 0u);
+    EXPECT_TRUE(retBadStage);
+    EXPECT_FALSE(oobBadStage) << "SetMeshTextureStates passed dwStage=12 (>= MAXTEXTURECOUNT=8) to fixed-function D3D";
+
+    EXPECT_TRUE(ret8);
+    EXPECT_TRUE(ret1);
+    EXPECT_TRUE(disabledStage7) << "SetMeshTextureStates failed to disable stage 7 after an 8-texture mesh";
+
+    EXPECT_TRUE(restored);
+    EXPECT_TRUE(restoredStage7) << "PostDrawRestores stopped before stage 7 (< MAXTEXTURECOUNT=8)";
+}
+
+TEST(Basic3DTextureStatesTest, GetLimbTextureExRejectsOutOfRangeStage) {
+    Basic3DObjectManagerSymbols b3d;
+    ASSERT_TRUE(LoadBasic3DObjectManagerSymbols(b3d));
+
+    // Set up a minimal object 1 / frame 0 / mesh with 2 textures.
+    alignas(sTexture) unsigned char texBuf[sizeof(sTexture) * 2]{};
+    auto* textures = reinterpret_cast<sTexture*>(texBuf);
+    textures[0].iImageID = 101;
+    textures[1].iImageID = 202;
+
+    alignas(sMesh) unsigned char meshBuf[sizeof(sMesh)]{};
+    auto* mesh = reinterpret_cast<sMesh*>(meshBuf);
+    mesh->dwTextureCount = 2;
+    mesh->pTextures = textures;
+
+    alignas(sFrame) unsigned char frameBuf[sizeof(sFrame)]{};
+    auto* frame = reinterpret_cast<sFrame*>(frameBuf);
+    frame->pMesh = mesh;
+
+    sFrame* frameList[1] = {frame};
+
+    alignas(sObject) unsigned char objBuf[sizeof(sObject)]{};
+    auto* obj = reinterpret_cast<sObject*>(objBuf);
+    obj->pFrame = frame;
+    obj->iFrameCount = 1;
+    obj->ppFrameList = frameList;
+
+    sObject* objList[2] = {nullptr, obj};
+
+    auto** objectListSlot = reinterpret_cast<sObject***>(b3d.objectListPtrSlot);
+    sObject** savedList = *objectListSlot;
+    int savedCount = *b3d.objectListCountSlot;
+    *objectListSlot = objList;
+    *b3d.objectListCountSlot = 2;
+
+    int tex0 = -1, tex1 = -1, texNeg = -1, texHigh = -1;
+    const DWORD exc0 = CallGetLimbTextureExWithSeh(b3d.getLimbTextureEx, 1, 0, 0, &tex0);
+    const DWORD exc1 = CallGetLimbTextureExWithSeh(b3d.getLimbTextureEx, 1, 0, 1, &tex1);
+    const DWORD excNeg = CallGetLimbTextureExWithSeh(b3d.getLimbTextureEx, 1, 0, -1, &texNeg);
+    const DWORD excHigh = CallGetLimbTextureExWithSeh(b3d.getLimbTextureEx, 1, 0, 999999, &texHigh);
+
+    *objectListSlot = savedList;
+    *b3d.objectListCountSlot = savedCount;
+
+    EXPECT_EQ(exc0, 0u);
+    EXPECT_EQ(tex0, 101);
+    EXPECT_EQ(exc1, 0u);
+    EXPECT_EQ(tex1, 202);
+    EXPECT_EQ(excNeg, 0u) << "GetLimbTextureEx crashed on iTextureStage=-1 (&& bug at CObjectsC.cpp:9405)";
+    EXPECT_EQ(texNeg, 0);
+    EXPECT_EQ(excHigh, 0u) << "GetLimbTextureEx crashed on iTextureStage=999999 (&& bug at CObjectsC.cpp:9405)";
+    EXPECT_EQ(texHigh, 0);
 }

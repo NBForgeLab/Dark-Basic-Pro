@@ -18,7 +18,7 @@ public:
 	Light *pNextLight;
 
 	Light( );
-	~Light( );
+	virtual ~Light( );
 
 	//return the origin of the light for ray casting
 	virtual void GetOrgin( float posX, float posY, float posZ, float* pOriginPosX, float* pOriginPosY, float* pOriginPosZ ) const = 0;

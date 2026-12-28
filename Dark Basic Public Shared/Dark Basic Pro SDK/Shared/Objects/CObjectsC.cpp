@@ -9402,10 +9402,10 @@ DARKSDK_DLL int GetLimbTextureEx ( int iID, int iLimbID, int iTextureStage )
 		return 0;
 
 	// Ensure iTextureStage is valid
-	if ( iTextureStage < 0 && iTextureStage >= (int)pMesh->dwTextureCount )
-		return NULL;
+	if ( iTextureStage < 0 || static_cast<DWORD>(iTextureStage) >= pMesh->dwTextureCount )
+		return 0;
 
-	// return stage zero texture image
+	// return the requested texture image
 	if ( pMesh->pTextures )
 		return pMesh->pTextures [ iTextureStage ].iImageID;
 

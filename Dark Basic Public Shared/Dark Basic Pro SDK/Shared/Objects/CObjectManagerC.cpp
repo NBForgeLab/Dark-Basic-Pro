@@ -11,6 +11,12 @@
 
 namespace
 {
+	DWORD FixedFunctionTextureCount(const sMesh* mesh)
+	{
+		if (!mesh->pTextures) return 0;
+		return mesh->dwTextureCount < MAXTEXTURECOUNT ? mesh->dwTextureCount : MAXTEXTURECOUNT;
+	}
+
 	inline bool IsD3D9ExDevice ( IDirect3DDevice9* pDevice )
 	{
 		if ( !pDevice ) return false;
@@ -271,7 +277,7 @@ bool CObjectManager::Setup ( void )
 
 	m_iCurrentTexture = 0;
 	m_iLastTexture = 0;
-	m_dwLastTextureCount = 0;
+	m_lastTextureStages = 0;
 	m_bUpdateTextureList = false;
 	m_bUpdateVertexDecs = 0;
 	m_bUpdateStreams = 0;
@@ -2663,24 +2669,14 @@ bool CObjectManager::SetMeshRenderStates( sMesh* pMesh )
 
 bool CObjectManager::SetMeshTextureStates ( sMesh* pMesh )
 {
-	// close off any stages from previous runs
-	if ( m_dwLastTextureCount > pMesh->dwTextureCount )
+	const DWORD count = FixedFunctionTextureCount(pMesh);
+	DWORD activeStages = 0;
+	for ( DWORD dwTextureIndex = 0; dwTextureIndex < count; ++dwTextureIndex )
 	{
-		DWORD dwTexCountMax = m_dwLastTextureCount;
-		if ( dwTexCountMax > 7 ) dwTexCountMax = 7;
-		for ( DWORD dwTextureStage = pMesh->dwTextureCount; dwTextureStage < dwTexCountMax; dwTextureStage++ )
-		{
-			m_pD3D->SetTextureStageState ( dwTextureStage, D3DTSS_COLOROP, D3DTOP_DISABLE );
-		}
-	}
-
-	// texture filtering and blending
-	DWORD dwTextureCountMax = pMesh->dwTextureCount;
-	if ( dwTextureCountMax>=MAXTEXTURECOUNT ) dwTextureCountMax=MAXTEXTURECOUNT;
-	for ( DWORD dwTextureIndex = 0; dwTextureIndex < pMesh->dwTextureCount; dwTextureIndex++ )
-	{
-		// Determine texture stage to write to
-		DWORD dwTextureStage = pMesh->pTextures [ dwTextureIndex ].dwStage;
+		const DWORD dwTextureStage = pMesh->pTextures[dwTextureIndex].dwStage;
+		if ( dwTextureStage >= MAXTEXTURECOUNT )
+			continue;
+		activeStages |= 1u << dwTextureStage;
 
 		// Determine texture data ptr
 		sTexture* pTexture = &pMesh->pTextures [ dwTextureIndex ];
@@ -2726,7 +2722,7 @@ bool CObjectManager::SetMeshTextureStates ( sMesh* pMesh )
 			{
 				if ( pMesh->bAlphaOverride==true )
 				{
-					if ( dwTextureStage==pMesh->dwTextureCount-1 )
+					if ( dwTextureStage==count-1 )
 					{
 						// instance overrides alpha value using TFACTOR
 						m_pD3D->SetTextureStageState ( dwTextureStage, D3DTSS_ALPHAOP, pTexture->dwBlendMode );
@@ -2799,8 +2795,14 @@ bool CObjectManager::SetMeshTextureStates ( sMesh* pMesh )
 		}
 	}
 
-	// store number of textures handled for this mesh
-	m_dwLastTextureCount = pMesh->dwTextureCount;
+	// Stage numbers can be sparse or reordered, so a count cannot identify stale state.
+	const DWORD stale = m_lastTextureStages & ~activeStages;
+	for ( DWORD stage = 0; (stale >> stage) != 0; ++stage )
+	{
+		if ( stale & (1u << stage) )
+			m_pD3D->SetTextureStageState(stage, D3DTSS_COLOROP, D3DTOP_DISABLE);
+	}
+	m_lastTextureStages = activeStages;
 
 	// okay
 	return true;
@@ -3274,8 +3276,8 @@ bool CObjectManager::ShaderPass ( sMesh* pMesh, UINT uPass, UINT [[maybe_unused]
 			if ( !SetMeshTextureStates ( pMesh ) )
 				return bResult;
 
-			// is there a texture
-			if ( pMesh->pTextures )
+			const DWORD count = FixedFunctionTextureCount(pMesh);
+			if ( count != 0 )
 			{
 				// store the current texture
 				m_iCurrentTexture = pMesh->pTextures [ 0 ].iImageID;
@@ -3284,10 +3286,11 @@ bool CObjectManager::ShaderPass ( sMesh* pMesh, UINT uPass, UINT [[maybe_unused]
 				if ( m_iCurrentTexture != m_iLastTexture || pMesh->dwTextureCount>1 )
 				{
 					// set the new texture - along with related stage textures
-					for ( DWORD dwTextureIndex = 0; dwTextureIndex < pMesh->dwTextureCount; dwTextureIndex++ )
+					for ( DWORD dwTextureIndex = 0; dwTextureIndex < count; ++dwTextureIndex )
 					{
-						// Determine texture stage to write to
-						DWORD dwTextureStage = pMesh->pTextures [ dwTextureIndex ].dwStage;
+						const DWORD dwTextureStage = pMesh->pTextures[dwTextureIndex].dwStage;
+						if ( dwTextureStage >= MAXTEXTURECOUNT )
+							continue;
 
 						// Determine texture data ptr
 						sTexture* pTexture = &pMesh->pTextures [ dwTextureIndex ];
@@ -5945,7 +5948,7 @@ bool CObjectManager::PostDrawRestores ( void )
 	m_pD3D->SetPixelShader ( 0 );
 
 	// fixed function blending restores
-	DWORD dwMaxTextureStage = 7;
+	const DWORD dwMaxTextureStage = MAXTEXTURECOUNT;
 	for ( DWORD dwTextureStage = 0; dwTextureStage < dwMaxTextureStage; dwTextureStage++ )
 	{
 		// texture filter modes
@@ -5994,7 +5997,7 @@ bool CObjectManager::Reset ( void )
 	// set values to default
 	m_iCurrentTexture = -22000000;		// current texture being used
 	m_iLastTexture    = -22000000;		// last texture being used
-	m_dwLastTextureCount = 0;
+	m_lastTextureStages = 0;
 	m_dwCurrentShader    = 0;
 	m_dwCurrentFVF       = 0;				// current FVF
 	m_dwLastShader       = 0;

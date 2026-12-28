@@ -91,6 +91,15 @@ function(dbp_enable_coverage target)
     endif()
 endfunction()
 
+# Treat pointer truncation and extension as errors only in our own targets.
+function(dbp_require_pointer_width target)
+    if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+        target_compile_options(${target} PRIVATE
+            "$<$<COMPILE_LANGUAGE:C,CXX>:/we4311;/we4312;/we4302>"
+        )
+    endif()
+endfunction()
+
 function(dbp_apply_legacy_cpp_options target)
     # All compiler targets build as native x64, standards-conformant C++20
     # with high warning visibility and strict conformance mode (/permissive-).
@@ -111,6 +120,7 @@ function(dbp_apply_legacy_cpp_options target)
         set_target_properties(${target} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
     endif()
 
+    dbp_require_pointer_width(${target})
     dbp_enable_parallel_msvc(${target})
     dbp_enable_sanitizers(${target})
     dbp_enable_ubsan(${target})
@@ -130,6 +140,7 @@ function(dbp_apply_modern_cpp_options target)
         )
     endif()
 
+    dbp_require_pointer_width(${target})
     dbp_enable_parallel_msvc(${target})
     dbp_enable_sanitizers(${target})
     dbp_enable_ubsan(${target})

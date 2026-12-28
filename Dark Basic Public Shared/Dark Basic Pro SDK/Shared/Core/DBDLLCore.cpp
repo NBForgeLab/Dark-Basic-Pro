@@ -71,7 +71,7 @@ static constexpr size_t kMaxDBProStringLen = 0xFFFFFFFEu - sizeof(DBProStringHea
 // Flat open-addressed pointer set (power-of-two capacity, splitmix64 hash,
 // backward-shift deletion with no tombstones, load factor <= 0.65). Avoids
 // per-string heap-node allocation inside std::unordered_set.
-struct DynamicStringRegistry
+struct AllocationRegistry
 {
 	SRWLOCK lock = SRWLOCK_INIT;
 	const void** slots = nullptr;
@@ -177,11 +177,11 @@ struct DynamicStringRegistry
 	}
 };
 
-static DynamicStringRegistry& GetDynamicStringRegistry() noexcept
+static AllocationRegistry& GetDynamicStringRegistry() noexcept
 {
 	// Heap-allocated so teardown order during process exit cannot destroy the
 	// lock/table while another static destructor still releases a DBPro string.
-	static DynamicStringRegistry* pRegistry = new DynamicStringRegistry();
+	static AllocationRegistry* pRegistry = new AllocationRegistry();
 	return *pRegistry;
 }
 
@@ -201,7 +201,7 @@ static inline char* AllocateDynamicString(size_t len) noexcept
 	pHeader->magic = kDBProStringMagic;
 	pHeader->size = static_cast<uint32_t>(len);
 	char* pData = pMem + sizeof(DBProStringHeader);
-	DynamicStringRegistry& registry = GetDynamicStringRegistry();
+	AllocationRegistry& registry = GetDynamicStringRegistry();
 	AcquireSRWLockExclusive(&registry.lock);
 	const bool inserted = registry.Insert(pData);
 	ReleaseSRWLockExclusive(&registry.lock);
@@ -217,7 +217,7 @@ static inline char* AllocateDynamicString(size_t len) noexcept
 static inline bool IsDynamicHeapString(const void* ptr) noexcept
 {
 	if (!ptr) return false;
-	DynamicStringRegistry& registry = GetDynamicStringRegistry();
+	AllocationRegistry& registry = GetDynamicStringRegistry();
 	AcquireSRWLockShared(&registry.lock);
 	const bool isLive = registry.Contains(ptr);
 	ReleaseSRWLockShared(&registry.lock);
@@ -227,7 +227,7 @@ static inline bool IsDynamicHeapString(const void* ptr) noexcept
 static inline void FreeDynamicString(void* ptr) noexcept
 {
 	if (!ptr) return;
-	DynamicStringRegistry& registry = GetDynamicStringRegistry();
+	AllocationRegistry& registry = GetDynamicStringRegistry();
 	AcquireSRWLockExclusive(&registry.lock);
 	const bool erased = registry.Erase(ptr);
 	ReleaseSRWLockExclusive(&registry.lock);
@@ -276,77 +276,52 @@ static inline bool IsPlausibleUserPointer(DWORD_PTR ptr) noexcept
 	return (ptr > kMinValidUserAddress && ptr < kMaxValidUserAddress);
 }
 
-static inline bool IsDynamicArrayMemory(const void* ptr) noexcept
+// Array handles are data pointers. Page accessibility and magic values cannot
+// establish ownership after UnDim or ReDim. Check membership before reading
+// the header and keep the read lock until the requested metadata is copied.
+static AllocationRegistry g_liveArrays;
+
+static bool ReadArrayHeader(const DBProArrayHeader* header, DWORD* size = nullptr,
+                            bool requireSingleDimension = false) noexcept
 {
-	const uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
-	if (!IsPlausibleUserPointer(addr) || addr > kMaxValidUserAddress - sizeof(DBProArrayHeader))
-		return false;
-
-	MEMORY_BASIC_INFORMATION mbi{};
-	if (VirtualQuery(ptr, &mbi, sizeof(mbi)) != sizeof(mbi)) return false;
-	if (mbi.State != MEM_COMMIT ||
-		(mbi.Protect != PAGE_READWRITE && mbi.Protect != PAGE_WRITECOPY) ||
-		mbi.Type != MEM_PRIVATE)
-		return false;
-	const uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
-	if (addr + sizeof(DBProArrayHeader) > regionEnd)
-		return false;
-
-	const auto* pHeader = reinterpret_cast<const DBProArrayHeader*>(ptr);
-	return (pHeader->magic == kDBProArrayMagic);
+    AcquireSRWLockShared(&g_liveArrays.lock);
+    const bool valid = g_liveArrays.Contains(header) &&
+        header->magic == kDBProArrayMagic &&
+        header->itemSize > 0 && header->itemSize <= 1024000u &&
+        (!requireSingleDimension || header->dimensions[1] == 0);
+    if (valid && size) *size = header->size;
+    ReleaseSRWLockShared(&g_liveArrays.lock);
+    return valid;
 }
 
-static inline bool IsValidArrayHandle(DWORD_PTR dwArrayPtr) noexcept
+static const DBProArrayHeader* ArrayHeaderFromHandle(DWORD_PTR handle) noexcept
 {
-	if (dwArrayPtr <= sizeof(DBProArrayHeader)) return false;
-	const char* pHead = reinterpret_cast<const char*>(dwArrayPtr) - sizeof(DBProArrayHeader);
-	return IsDynamicArrayMemory(pHead);
+    return handle > sizeof(DBProArrayHeader)
+        ? reinterpret_cast<const DBProArrayHeader*>(handle - sizeof(DBProArrayHeader))
+        : nullptr;
 }
 
-// Zero-syscall header probe for read-only and cursor hot paths (e.g.
-// ArrayCount, ArrayIndexValid, and cursor mutators that only update the
-// cursor field inside SEH). Cold mutating/deallocating paths continue to use
-// IsDynamicArrayMemory/IsValidArrayHandle.
-static inline bool IsValidArrayHandleFast(DWORD_PTR dwArrayPtr) noexcept
+static bool IsDynamicArrayMemory(const void* ptr) noexcept
 {
-	if (dwArrayPtr <= sizeof(DBProArrayHeader)) return false;
-	const uintptr_t addr = dwArrayPtr - sizeof(DBProArrayHeader);
-	if (!IsPlausibleUserPointer(addr) || addr > kMaxValidUserAddress - sizeof(DBProArrayHeader))
-		return false;
-	__try
-	{
-		const auto* pHeader = reinterpret_cast<const DBProArrayHeader*>(addr);
-		return (pHeader->magic == kDBProArrayMagic &&
-			pHeader->itemSize > 0 &&
-			pHeader->itemSize <= 1024000u);
-	}
-	__except (EXCEPTION_EXECUTE_HANDLER)
-	{
-		return false;
-	}
+    return ReadArrayHeader(static_cast<const DBProArrayHeader*>(ptr));
 }
 
-// Single-SEH read of array size for ArrayCount without a second probe block.
-static inline bool TryReadArraySizeFast(DWORD_PTR dwArrayPtr, DWORD* outSize) noexcept
+static bool IsValidArrayHandle(DWORD_PTR handle) noexcept
 {
-	if (dwArrayPtr <= sizeof(DBProArrayHeader)) return false;
-	const uintptr_t addr = dwArrayPtr - sizeof(DBProArrayHeader);
-	if (!IsPlausibleUserPointer(addr) || addr > kMaxValidUserAddress - sizeof(DBProArrayHeader))
-		return false;
-	__try
-	{
-		const auto* pHeader = reinterpret_cast<const DBProArrayHeader*>(addr);
-		if (pHeader->magic != kDBProArrayMagic ||
-			pHeader->itemSize == 0 ||
-			pHeader->itemSize > 1024000u)
-			return false;
-		*outSize = pHeader->size;
-		return true;
-	}
-	__except (EXCEPTION_EXECUTE_HANDLER)
-	{
-		return false;
-	}
+    return ReadArrayHeader(ArrayHeaderFromHandle(handle));
+}
+
+static bool TryReadArraySizeFast(DWORD_PTR handle, DWORD* size) noexcept
+{
+    return ReadArrayHeader(ArrayHeaderFromHandle(handle), size);
+}
+
+static void ReleaseArrayStorage(char* storage) noexcept
+{
+    AcquireSRWLockExclusive(&g_liveArrays.lock);
+    const bool owned = g_liveArrays.Erase(storage);
+    ReleaseSRWLockExclusive(&g_liveArrays.lock);
+    if (owned) delete[] storage;
 }
 
 // Direct layout: element data starts immediately after the 56-byte header.
@@ -575,23 +550,7 @@ BOOL WINAPI DllMain( HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 
 bool IsArraySingleDim ( DWORD_PTR dwArrayPtr )
 {
-	// Detect if array has single dimension only, false if multi or irregular array
-	if (dwArrayPtr <= sizeof(DBProArrayHeader)) return false;
-	const uintptr_t addr = dwArrayPtr - sizeof(DBProArrayHeader);
-	if (!IsPlausibleUserPointer(addr) || addr > kMaxValidUserAddress - sizeof(DBProArrayHeader))
-		return false;
-	__try
-	{
-		const auto* pHeader = reinterpret_cast<const DBProArrayHeader*>(addr);
-		return (pHeader->magic == kDBProArrayMagic &&
-			pHeader->itemSize > 0 &&
-			pHeader->itemSize <= 1024000u &&
-			pHeader->dimensions[1] == 0);
-	}
-	__except (EXCEPTION_EXECUTE_HANDLER)
-	{
-		return false;
-	}
+    return ReadArrayHeader(ArrayHeaderFromHandle(dwArrayPtr), nullptr, true);
 }
 
 DARKSDK DWORD ProcessMessagesOnly(void)
@@ -860,10 +819,8 @@ LRESULT CALLBACK WindowProc( HWND hWnd, UINT message, WPARAM wParam, LPARAM lPar
 						if ( strnicmp ( pIncomingStr, "PARENT|", 7  )==NULL )
 						{
 							// extract HWND from lParam
-							char str [ 256 ];
-							strcpy ( str, pIncomingStr + 7 );
-							int num = atoi ( str );
-							g_Glob.hwndIGLoader = (HWND)num;
+							const auto handle = _strtoui64(pIncomingStr + 7, nullptr, 10);
+							g_Glob.hwndIGLoader = reinterpret_cast<HWND>(handle);
 
 							// not a title text change
 							return 0;
@@ -1308,7 +1265,7 @@ DARKSDK LRESULT SendDataToDebugger(int iType, LPSTR pData, DWORD dwDataSize)
 	LRESULT lResult=0;
 
 	// Create Virtual File for Transfer
-	HANDLE hFileMap = CreateFileMapping((HANDLE)0xFFFFFFFF,NULL,PAGE_READWRITE,0,dwDataSize,"DBPROEDITORMESSAGE");
+	HANDLE hFileMap = CreateFileMapping(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,dwDataSize,"DBPROEDITORMESSAGE");
 	if(hFileMap)
 	{
 		LPVOID lpVoid = MapViewOfFile(hFileMap,FILE_MAP_WRITE,0,0,dwDataSize+4);
@@ -2856,6 +2813,15 @@ DARKSDK DWORD_PTR CreateArray(DWORD dwSizeOfArray, DWORD dwSizeOfOneDataItem, DW
 	pHeader->typeId = dwTypeValueOfOneDataItem;
 	pHeader->cursor = 0;
 
+	AcquireSRWLockExclusive(&g_liveArrays.lock);
+	const bool registered = g_liveArrays.Insert(pRawMem);
+	ReleaseSRWLockExclusive(&g_liveArrays.lock);
+	if (!registered)
+	{
+		delete[] pRawMem;
+		throw std::bad_alloc();
+	}
+
 	// Return handle pointing to the first data element (direct layout)
 	return reinterpret_cast<DWORD_PTR>(GetArrayDataPtr(pHeader));
 }
@@ -2958,16 +2924,8 @@ DARKSDK void FreeStringsFromArray(DWORD_PTR dwArrayPtr)
 
 DARKSDK void DeleteArray(DWORD_PTR dwArrayPtr)
 {
-	if (dwArrayPtr)
-	{
-		char* pHead = reinterpret_cast<char*>(dwArrayPtr) - sizeof(DBProArrayHeader);
-		if (IsDynamicArrayMemory(pHead))
-		{
-			auto* pHeader = reinterpret_cast<DBProArrayHeader*>(pHead);
-			pHeader->magic = 0; // Clear magic to prevent double-free
-			delete[] pHead;
-		}
-	}
+	if (dwArrayPtr > sizeof(DBProArrayHeader))
+		ReleaseArrayStorage(reinterpret_cast<char*>(dwArrayPtr - sizeof(DBProArrayHeader)));
 }
 
 DARKSDK DWORD_PTR ExpandArray(DWORD_PTR dwOldArrayPtr, DWORD dwAddElements)
@@ -3235,7 +3193,7 @@ DARKSDK DWORD_PTR UnDimDD(DWORD_PTR dwAllocation)
 
 DARKSDK void ArrayIndexToBottom(DWORD_PTR dwArrayPtr)
 {
-	if (dwArrayPtr && IsValidArrayHandleFast(dwArrayPtr))
+	if (dwArrayPtr && IsValidArrayHandle(dwArrayPtr))
 	{
 		auto* pHeader = GetArrayHeader(dwArrayPtr);
 		__try { pHeader->cursor = (pHeader->size > 0) ? (pHeader->size - 1) : 0; } __except(EXCEPTION_EXECUTE_HANDLER) {}
@@ -3244,7 +3202,7 @@ DARKSDK void ArrayIndexToBottom(DWORD_PTR dwArrayPtr)
 
 DARKSDK void ArrayIndexToTop(DWORD_PTR dwArrayPtr)
 {
-	if (dwArrayPtr && IsValidArrayHandleFast(dwArrayPtr))
+	if (dwArrayPtr && IsValidArrayHandle(dwArrayPtr))
 	{
 		auto* pHeader = GetArrayHeader(dwArrayPtr);
 		__try { pHeader->cursor = 0; } __except(EXCEPTION_EXECUTE_HANDLER) {}
@@ -3253,7 +3211,7 @@ DARKSDK void ArrayIndexToTop(DWORD_PTR dwArrayPtr)
 
 DARKSDK void NextArrayIndex(DWORD_PTR dwArrayPtr)
 {
-	if (dwArrayPtr && IsValidArrayHandleFast(dwArrayPtr))
+	if (dwArrayPtr && IsValidArrayHandle(dwArrayPtr))
 	{
 		auto* pHeader = GetArrayHeader(dwArrayPtr);
 		__try
@@ -3270,7 +3228,7 @@ DARKSDK void NextArrayIndex(DWORD_PTR dwArrayPtr)
 
 DARKSDK void PreviousArrayIndex(DWORD_PTR dwArrayPtr)
 {
-	if (dwArrayPtr && IsValidArrayHandleFast(dwArrayPtr))
+	if (dwArrayPtr && IsValidArrayHandle(dwArrayPtr))
 	{
 		auto* pHeader = GetArrayHeader(dwArrayPtr);
 		__try
@@ -3290,7 +3248,7 @@ DARKSDK void PreviousArrayIndex(DWORD_PTR dwArrayPtr)
 
 DARKSDK DWORD ArrayIndexValid(DWORD_PTR dwArrayPtr)
 {
-	if (dwArrayPtr && IsValidArrayHandleFast(dwArrayPtr))
+	if (dwArrayPtr && IsValidArrayHandle(dwArrayPtr))
 	{
 		auto* pHeader = GetArrayHeader(dwArrayPtr);
 		__try
@@ -3653,7 +3611,7 @@ DARKSDK void RemoveFromQueue(DWORD_PTR dwArrayPtr)
 
 DARKSDK void ArrayIndexToStack(DWORD_PTR dwArrayPtr)
 {
-	if (dwArrayPtr && IsValidArrayHandleFast(dwArrayPtr))
+	if (dwArrayPtr && IsValidArrayHandle(dwArrayPtr))
 	{
 		auto* pHeader = GetArrayHeader(dwArrayPtr);
 		__try { pHeader->cursor = (pHeader->size > 0) ? (pHeader->size - 1) : 0; } __except(EXCEPTION_EXECUTE_HANDLER) {}
@@ -3662,7 +3620,7 @@ DARKSDK void ArrayIndexToStack(DWORD_PTR dwArrayPtr)
 
 DARKSDK void ArrayIndexToQueue(DWORD_PTR dwArrayPtr)
 {
-	if (dwArrayPtr && IsValidArrayHandleFast(dwArrayPtr))
+	if (dwArrayPtr && IsValidArrayHandle(dwArrayPtr))
 	{
 		auto* pHeader = GetArrayHeader(dwArrayPtr);
 		__try { pHeader->cursor = 0; } __except(EXCEPTION_EXECUTE_HANDLER) {}
@@ -3836,10 +3794,7 @@ DARKSDK void DeleteByteMemory(DWORD_PTR dwMem)
 		}
 	}
 
-	if (IsDynamicArrayMemory(reinterpret_cast<const void*>(dwMem)))
-	{
-		delete[] reinterpret_cast<char*>(dwMem);
-	}
+	ReleaseArrayStorage(reinterpret_cast<char*>(dwMem));
 }
 
 DARKSDK void FillByteMemory(DWORD_PTR dwDest, int iValue, int iSize)

@@ -87,7 +87,7 @@ BEGIN
     IDS_STRING27            "MULTIPLAYER SEND MESSAGE FLOAT%FL%?MultiplayerSendMessageFloat@@YAXMH@Z%"
     IDS_STRING28            "MULTIPLAYER SEND MESSAGE STRING%SL%?MultiplayerSendMessageString@@YAXPEADH@Z%"
     IDS_STRING29            "MULTIPLAYER SEND MESSAGE MEMBLOCK%LL%?MultiplayerSendMessageMemblock@@YAXHH@Z%"
-    IDS_STRING30            "MULTIPLAYER GET IP ADDRESS[%S%?MultiplayerGetIPAddress@@YA_KXZ%"
+    IDS_STRING30            "MULTIPLAYER GET IP ADDRESS[%S%?MultiplayerGetIPAddress@@YA_K_K@Z%"
     IDS_STRING31            "MULTIPLAYER GET CONNECTION[%L%?MultiplayerGetConnection@@YAHXZ%"
 END
 

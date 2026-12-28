@@ -1663,8 +1663,17 @@ HRESULT GetHostnamePortString( TCHAR* str, LPDIRECTPLAY8ADDRESS pAddress, DWORD 
 }
 
 
-DWORD_PTR MultiplayerGetIPAddress ( void )
+// Keep the original no-argument export for legacy projects.
+DARKSDK DWORD_PTR MultiplayerGetIPAddress ( void )
 {
+	return MultiplayerGetIPAddress(0);
+}
+
+DWORD_PTR MultiplayerGetIPAddress ( DWORD_PTR pDestStr )
+{
+	if ( pDestStr && g_pGlob && g_pGlob->CreateDeleteString )
+		g_pGlob->CreateDeleteString(&pDestStr, 0);
+
 	// work vars
 	HRESULT hr = S_OK; 
     TCHAR strStatus[ 1024 ] = {0};

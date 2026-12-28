@@ -182,7 +182,7 @@ class CObjectManager
 
 		int							m_iCurrentTexture;				// current texture being used
 		int							m_iLastTexture;					// last texture
-		DWORD						m_dwLastTextureCount;			// to free old stages
+		DWORD						m_lastTextureStages;			// to free old stages
 		bool						m_bUpdateTextureList;			// flag to update sorted texture list
 		DWORD						m_dwSkipVisibilityListMask;		// some cameras do not need to sort objects each time (can use existing object list) 
 		bool						m_bUpdateVertexDecs;			// ensure we can restore at start of new object render cycle

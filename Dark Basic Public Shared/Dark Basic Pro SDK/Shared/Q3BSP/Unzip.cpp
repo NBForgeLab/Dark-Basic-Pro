@@ -12,6 +12,7 @@
 //////////////////////////////////////////////////////////////////////
 #include <stdio.h> 
 #include <windows.h>
+#include <new>
 
 #pragma warning( disable : 4005 )
 #pragma warning( disable : 4018 )
@@ -157,7 +158,7 @@ malloc_chk(int n)                  // size of block
 {
 	void   *s;                                  // temporary pointers
     if (!(s = malloc(n))) {                  // q. enough memory?
-        return (void*) 0xdeadbeef;
+        throw std::bad_alloc();
     }
 
 	memset((char *) s,0,(long) n);		   // else .. clear to nulls

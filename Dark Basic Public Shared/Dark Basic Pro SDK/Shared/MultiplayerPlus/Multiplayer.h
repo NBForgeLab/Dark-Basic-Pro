@@ -176,7 +176,7 @@ DARKSDK DWORD_PTR MultiplayerGetPlayerName( DWORD_PTR pDestStr, int iID );
 DARKSDK DWORD			MultiplayerGetPlayerID						( int iID );
 DARKSDK DWORD			MultiplayerGetID							( void );
 
-DARKSDK	DWORD_PTR		MultiplayerGetIPAddress						( void );
+DARKSDK	DWORD_PTR		MultiplayerGetIPAddress( DWORD_PTR pDestStr );
 
 DARKSDK	int				MultiplayerGetConnection					( void );
 DARKSDK int				MultiplayerGetQueueSize						( int );

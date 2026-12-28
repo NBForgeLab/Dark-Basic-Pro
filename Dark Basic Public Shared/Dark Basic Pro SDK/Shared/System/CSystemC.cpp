@@ -41,7 +41,6 @@ using namespace std;
 #include <stdio.h>
 #include <d3dkmthk.h>
 #pragma comment(lib, "gdi32.lib")  // Doesn't do much, since it doesn't have the exports anyway...
-#pragma comment(lib, "advapi32.lib")
 
 
 //////////////////////////////////////////////////////////////////////////////////

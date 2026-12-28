@@ -243,10 +243,9 @@ static DbpStatus MULTIPLAYER_SEND_MESSAGE_MEMBLOCK_2_Invoke(const DbpCallContext
 static DbpStatus MULTIPLAYER_GET_IP_ADDRESS_Invoke(const DbpCallContext* ctx,
                                     const DbpValue* args,
                                     DbpValue* ret) {
-    (void)ctx;
     (void)args;
     ret->type = kDbpString;
-    ret->as.str = static_cast<DbpStringHandle>(MultiplayerGetIPAddress());
+    ret->as.str = static_cast<DbpStringHandle>(MultiplayerGetIPAddress((ctx ? ctx->oldDestStr : 0)));
     return kDbpOk;
 }
 static DbpStatus MULTIPLAYER_GET_CONNECTION_Invoke(const DbpCallContext* ctx,
