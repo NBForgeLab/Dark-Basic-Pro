@@ -174,7 +174,7 @@ extern sMesh**							g_RawMeshList;
 extern int								g_iRawMeshListCount;
 extern sVertexShader					m_VertexShaders [ MAX_VERTEX_SHADERS ];
 extern sPixelShader						m_PixelShaders  [ MAX_VERTEX_SHADERS ];
-extern sEffectItem*						m_EffectList    [ MAX_EFFECTS ];
+extern sEffectItem*						m_EffectList    [ MAX_EFFECTS + 1 ];
 extern sFullCollisionResult				g_DBPROCollisionResult;
 
 // Shadow System globals

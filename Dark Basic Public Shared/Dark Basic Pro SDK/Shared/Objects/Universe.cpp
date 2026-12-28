@@ -781,7 +781,7 @@ void cUniverse::SetEffectTechnique ( LPSTR pTechniqueName )
 		{
 			// Search for effect
 			int iEffectIDFound = 0;
-			for ( int iEffectID=0; iEffectID<MAX_EFFECTS; iEffectID++ )
+			for ( int iEffectID=1; iEffectID<=MAX_EFFECTS; iEffectID++ )
 			{
 				if ( m_EffectList [ iEffectID ] )
 				{

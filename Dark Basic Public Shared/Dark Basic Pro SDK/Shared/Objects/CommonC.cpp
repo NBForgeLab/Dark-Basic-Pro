@@ -56,7 +56,7 @@ DBPRO_GLOBAL DWORD							g_dwMaxStringSizeInEnum;
 // Vertex and Pixel Shader Globals
 DBPRO_GLOBAL sVertexShader					m_VertexShaders [ MAX_VERTEX_SHADERS ];
 DBPRO_GLOBAL sPixelShader					m_PixelShaders  [ MAX_VERTEX_SHADERS ];
-DBPRO_GLOBAL sEffectItem*					m_EffectList    [ MAX_EFFECTS ];
+DBPRO_GLOBAL sEffectItem*					m_EffectList    [ MAX_EFFECTS + 1 ];
 
 // Standard datatype to hold full collision details ( collision, etc)
 DBPRO_GLOBAL sFullCollisionResult			g_DBPROCollisionResult;
@@ -1741,7 +1741,7 @@ DARKSDK_DLL void CreateNewOrSharedEffect ( sMesh* pMesh, bool bChangeMesh )
 {
 	// Search if effect already loaded
 	int iEffectIDFound = 0;
-	for ( int iEffectID=0; iEffectID<MAX_EFFECTS; iEffectID++ )
+	for ( int iEffectID=1; iEffectID<=MAX_EFFECTS; iEffectID++ )
 	{
 		if ( m_EffectList [ iEffectID ] )
 		{

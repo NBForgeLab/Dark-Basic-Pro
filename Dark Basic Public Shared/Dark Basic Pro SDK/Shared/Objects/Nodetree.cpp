@@ -1506,6 +1506,7 @@ void cNodeTree::RebuildMesh ( cNodeTree* pNode )
 			pNewMesh->bUsesMaterial        = pMesh->bUsesMaterial;
 			pNewMesh->bUseVertexShader     = pMesh->bUseVertexShader;
 			pNewMesh->pVertexShaderEffect  = pMesh->pVertexShaderEffect;
+			pNewMesh->bVertexShaderEffectRefOnly = ( pMesh->pVertexShaderEffect != NULL );
 			pNewMesh->bUsesMaterial        = pMesh->bUsesMaterial;
 			pNewMesh->dwTextureCount       = pMesh->dwTextureCount;
 
