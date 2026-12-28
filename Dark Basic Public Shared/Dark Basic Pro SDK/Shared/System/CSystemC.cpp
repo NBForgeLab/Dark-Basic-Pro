@@ -154,6 +154,8 @@ DARKSDK void* GetGlobalStructure ( void )
 
 DARKSDK bool CallExist(HINSTANCE hDLLModule, char* DecoratedName)
 {
+	if(!hDLLModule || !DecoratedName)
+		return false;
 	FARPROC fpAddress = (FARPROC)GetProcAddress(hDLLModule, DecoratedName);
 	if(fpAddress)
 		return true;
@@ -309,6 +311,11 @@ DARKSDK bool Call(HINSTANCE hModule, char* DecoratedName, DWORD* pDataAddress, i
 
 DARKSDK DWORD_PTR CallDLL_Param64( int dllid, LPSTR pDLLFunction, int paramnum, const uintptr_t* pDataAddress )
 {
+	if (paramnum < 0 || paramnum > 16 || (paramnum > 0 && !pDataAddress))
+	{
+		RunTimeError(RUNTIMEERROR_SYSDLLCALLFAILED);
+		return 0;
+	}
 	DWORD_PTR ReturnData=0;
 	if(dllid>=1 && dllid<=255)
 	{
@@ -748,11 +755,15 @@ DARKSDK void DLLLoad( DWORD_PTR pDLLFile, int dllid )
 
 	// Uses actual or virtual file..
 	char VirtualFilename[_MAX_PATH] = {};
-	if(strcpy_s(VirtualFilename, _MAX_PATH, reinterpret_cast<LPCSTR>(pDLLFile)) != 0)
+	const char* srcPath = reinterpret_cast<const char*>(pDLLFile);
+	const size_t srcLen = strnlen(srcPath, _MAX_PATH);
+	if(srcLen >= _MAX_PATH)
 	{
 		RunTimeSoftWarning(RUNTIMEERROR_SYSCOULDNOTLOADDLL);
 		return;
 	}
+	memcpy(VirtualFilename, srcPath, srcLen);
+	VirtualFilename[srcLen] = '\0';
 	if(g_pGlob && g_pGlob->UpdateFilenameFromVirtualTable)
 		g_pGlob->UpdateFilenameFromVirtualTable( VirtualFilename );
 
@@ -868,7 +879,12 @@ DARKSDK DWORD_PTR CallDLL( int dllid, DWORD_PTR pDLLFunction, DWORD P1,DWORD P2,
 }
 DARKSDK DWORD_PTR CallDLLX( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR pDataPtr, DWORD dwNumberOfDWORDS )
 {
-	return CallDLL_Param( dllid, (LPSTR)pDLLFunction, (int)dwNumberOfDWORDS, (DWORD*)pDataPtr );
+	if (dwNumberOfDWORDS > 16u || (dwNumberOfDWORDS > 0u && !pDataPtr))
+	{
+		RunTimeError(RUNTIMEERROR_SYSDLLCALLFAILED);
+		return 0;
+	}
+	return CallDLL_Param( dllid, (LPSTR)pDLLFunction, static_cast<int>(dwNumberOfDWORDS), reinterpret_cast<DWORD*>(pDataPtr) );
 }
 
 DARKSDK void _CallDLL( int dllid, DWORD_PTR pDLLFunction )
@@ -976,6 +992,11 @@ DARKSDK DWORD_PTR CallDLL64( int dllid, DWORD_PTR pDLLFunction, DWORD_PTR P1,DWO
 }
 DARKSDK DWORD_PTR CallDLLX64( int dllid, DWORD_PTR pDLLFunction, const uintptr_t* pDataPtr, DWORD dwNumberOfArgs )
 {
+	if (dwNumberOfArgs > 16u || (dwNumberOfArgs > 0u && !pDataPtr))
+	{
+		RunTimeError(RUNTIMEERROR_SYSDLLCALLFAILED);
+		return 0;
+	}
 	return CallDLL_Param64( dllid, (LPSTR)pDLLFunction, static_cast<int>(dwNumberOfArgs), pDataPtr );
 }
 
