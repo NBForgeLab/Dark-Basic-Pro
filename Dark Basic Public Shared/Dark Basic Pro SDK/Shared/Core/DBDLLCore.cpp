@@ -14,7 +14,6 @@
 #include <new>
 #include <memory>
 #include <cstdio>
-#include <unordered_set>
 
 // External Includes
 #include "..\error\cerror.h"
@@ -67,68 +66,172 @@ struct DBProStringHeader
 	uint32_t size;
 };
 
+static constexpr size_t kMaxDBProStringLen = 0xFFFFFFFEu - sizeof(DBProStringHeader);
+
+// Flat open-addressed pointer set (power-of-two capacity, splitmix64 hash,
+// backward-shift deletion with no tombstones, load factor <= 0.65). Avoids
+// per-string heap-node allocation inside std::unordered_set.
 struct DynamicStringRegistry
 {
 	SRWLOCK lock = SRWLOCK_INIT;
-	std::unordered_set<const void*> live;
+	const void** slots = nullptr;
+	size_t capacity = 0;
+	size_t count = 0;
+
+	static size_t HashPtr(const void* ptr) noexcept
+	{
+		uint64_t x = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ptr));
+		x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+		x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+		x = x ^ (x >> 31);
+		return static_cast<size_t>(x);
+	}
+
+	bool Grow() noexcept
+	{
+		const size_t newCap = (capacity == 0) ? 64u : (capacity << 1);
+		if (newCap < capacity || newCap > (static_cast<size_t>(-1) / sizeof(const void*)))
+			return false;
+		const void** newSlots = new (std::nothrow) const void*[newCap]();
+		if (!newSlots)
+			return false;
+		const size_t newMask = newCap - 1u;
+		for (size_t i = 0; i < capacity; ++i)
+		{
+			const void* p = slots[i];
+			if (!p) continue;
+			size_t idx = HashPtr(p) & newMask;
+			while (newSlots[idx] != nullptr)
+				idx = (idx + 1u) & newMask;
+			newSlots[idx] = p;
+		}
+		delete[] slots;
+		slots = newSlots;
+		capacity = newCap;
+		return true;
+	}
+
+	bool Insert(const void* ptr) noexcept
+	{
+		if (!ptr) return false;
+		if (capacity == 0 || (count + 1u) * 20u > capacity * 13u)
+		{
+			if (!Grow())
+				return false;
+		}
+		const size_t mask = capacity - 1u;
+		size_t idx = HashPtr(ptr) & mask;
+		while (slots[idx] != nullptr)
+		{
+			if (slots[idx] == ptr)
+				return true;
+			idx = (idx + 1u) & mask;
+		}
+		slots[idx] = ptr;
+		++count;
+		return true;
+	}
+
+	bool Contains(const void* ptr) const noexcept
+	{
+		if (!ptr || capacity == 0) return false;
+		const size_t mask = capacity - 1u;
+		size_t idx = HashPtr(ptr) & mask;
+		while (slots[idx] != nullptr)
+		{
+			if (slots[idx] == ptr)
+				return true;
+			idx = (idx + 1u) & mask;
+		}
+		return false;
+	}
+
+	bool Erase(const void* ptr) noexcept
+	{
+		if (!ptr || capacity == 0) return false;
+		const size_t mask = capacity - 1u;
+		size_t idx = HashPtr(ptr) & mask;
+		while (slots[idx] != nullptr)
+		{
+			if (slots[idx] == ptr)
+			{
+				size_t hole = idx;
+				size_t scan = (idx + 1u) & mask;
+				while (slots[scan] != nullptr)
+				{
+					const size_t ideal = HashPtr(slots[scan]) & mask;
+					if (((hole - ideal) & mask) < ((scan - ideal) & mask))
+					{
+						slots[hole] = slots[scan];
+						hole = scan;
+					}
+					scan = (scan + 1u) & mask;
+				}
+				slots[hole] = nullptr;
+				--count;
+				return true;
+			}
+			idx = (idx + 1u) & mask;
+		}
+		return false;
+	}
 };
 
-static DynamicStringRegistry& GetDynamicStringRegistry()
+static DynamicStringRegistry& GetDynamicStringRegistry() noexcept
 {
 	// Heap-allocated so teardown order during process exit cannot destroy the
-	// lock/set while another static destructor still releases a DBPro string.
+	// lock/table while another static destructor still releases a DBPro string.
 	static DynamicStringRegistry* pRegistry = new DynamicStringRegistry();
 	return *pRegistry;
 }
 
-static inline char* AllocateDynamicString(size_t len)
+static inline char* AllocateDynamicString(size_t len) noexcept
 {
 	// Reject lengths that would wrap size_t in sizeof(header)+len+1 or that
 	// exceed what the 32-bit header field (and DBPro DWORD lengths) can
-	// represent; new[] would otherwise allocate a truncated block and the
-	// subsequent copy would overrun it.
-	if (len > 0xFFFFFFFEu - sizeof(DBProStringHeader))
-		throw std::bad_alloc();
+	// represent; return nullptr instead of throwing across the C-ABI boundary.
+	if (len > kMaxDBProStringLen)
+		return nullptr;
 	const size_t totalBytes = sizeof(DBProStringHeader) + len + 1;
-	char* pMem = new char[totalBytes];
+	char* pMem = new (std::nothrow) char[totalBytes];
+	if (!pMem)
+		return nullptr;
 	memset(pMem, 0, totalBytes);
 	DBProStringHeader* pHeader = reinterpret_cast<DBProStringHeader*>(pMem);
 	pHeader->magic = kDBProStringMagic;
 	pHeader->size = static_cast<uint32_t>(len);
 	char* pData = pMem + sizeof(DBProStringHeader);
-	try
+	DynamicStringRegistry& registry = GetDynamicStringRegistry();
+	AcquireSRWLockExclusive(&registry.lock);
+	const bool inserted = registry.Insert(pData);
+	ReleaseSRWLockExclusive(&registry.lock);
+	if (!inserted)
 	{
-		DynamicStringRegistry& registry = GetDynamicStringRegistry();
-		AcquireSRWLockExclusive(&registry.lock);
-		registry.live.insert(pData);
-		ReleaseSRWLockExclusive(&registry.lock);
-	}
-	catch (...)
-	{
+		pHeader->magic = 0;
 		delete[] pMem;
-		throw;
+		return nullptr;
 	}
 	return pData;
 }
 
-static inline bool IsDynamicHeapString(const void* ptr)
+static inline bool IsDynamicHeapString(const void* ptr) noexcept
 {
 	if (!ptr) return false;
 	DynamicStringRegistry& registry = GetDynamicStringRegistry();
 	AcquireSRWLockShared(&registry.lock);
-	const bool isLive = (registry.live.find(ptr) != registry.live.end());
+	const bool isLive = registry.Contains(ptr);
 	ReleaseSRWLockShared(&registry.lock);
 	return isLive;
 }
 
-static inline void FreeDynamicString(void* ptr)
+static inline void FreeDynamicString(void* ptr) noexcept
 {
 	if (!ptr) return;
 	DynamicStringRegistry& registry = GetDynamicStringRegistry();
 	AcquireSRWLockExclusive(&registry.lock);
-	const size_t erased = registry.live.erase(ptr);
+	const bool erased = registry.Erase(ptr);
 	ReleaseSRWLockExclusive(&registry.lock);
-	if (erased == 0)
+	if (!erased)
 		return;
 
 	char* strPtr = static_cast<char*>(ptr);
@@ -201,8 +304,9 @@ static inline bool IsValidArrayHandle(DWORD_PTR dwArrayPtr) noexcept
 }
 
 // Zero-syscall header probe for read-only and cursor hot paths (e.g.
-// ArrayCount, ArrayIndexValid). Cold deallocating/mutating paths continue to
-// use IsDynamicArrayMemory/IsValidArrayHandle.
+// ArrayCount, ArrayIndexValid, and cursor mutators that only update the
+// cursor field inside SEH). Cold mutating/deallocating paths continue to use
+// IsDynamicArrayMemory/IsValidArrayHandle.
 static inline bool IsValidArrayHandleFast(DWORD_PTR dwArrayPtr) noexcept
 {
 	if (dwArrayPtr <= sizeof(DBProArrayHeader)) return false;
@@ -215,6 +319,29 @@ static inline bool IsValidArrayHandleFast(DWORD_PTR dwArrayPtr) noexcept
 		return (pHeader->magic == kDBProArrayMagic &&
 			pHeader->itemSize > 0 &&
 			pHeader->itemSize <= 1024000u);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return false;
+	}
+}
+
+// Single-SEH read of array size for ArrayCount without a second probe block.
+static inline bool TryReadArraySizeFast(DWORD_PTR dwArrayPtr, DWORD* outSize) noexcept
+{
+	if (dwArrayPtr <= sizeof(DBProArrayHeader)) return false;
+	const uintptr_t addr = dwArrayPtr - sizeof(DBProArrayHeader);
+	if (!IsPlausibleUserPointer(addr) || addr > kMaxValidUserAddress - sizeof(DBProArrayHeader))
+		return false;
+	__try
+	{
+		const auto* pHeader = reinterpret_cast<const DBProArrayHeader*>(addr);
+		if (pHeader->magic != kDBProArrayMagic ||
+			pHeader->itemSize == 0 ||
+			pHeader->itemSize > 1024000u)
+			return false;
+		*outSize = pHeader->size;
+		return true;
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER)
 	{
@@ -449,12 +576,22 @@ BOOL WINAPI DllMain( HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 bool IsArraySingleDim ( DWORD_PTR dwArrayPtr )
 {
 	// Detect if array has single dimension only, false if multi or irregular array
-	if (!dwArrayPtr || !IsValidArrayHandleFast(dwArrayPtr)) return false;
-	const auto* pHeader = GetArrayHeader(dwArrayPtr);
-	if (!pHeader || pHeader->magic != kDBProArrayMagic) return false;
-	if (pHeader->itemSize > 1024000) return false;
-	if (pHeader->dimensions[1] > 0) return false;
-	return true;
+	if (dwArrayPtr <= sizeof(DBProArrayHeader)) return false;
+	const uintptr_t addr = dwArrayPtr - sizeof(DBProArrayHeader);
+	if (!IsPlausibleUserPointer(addr) || addr > kMaxValidUserAddress - sizeof(DBProArrayHeader))
+		return false;
+	__try
+	{
+		const auto* pHeader = reinterpret_cast<const DBProArrayHeader*>(addr);
+		return (pHeader->magic == kDBProArrayMagic &&
+			pHeader->itemSize > 0 &&
+			pHeader->itemSize <= 1024000u &&
+			pHeader->dimensions[1] == 0);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return false;
+	}
 }
 
 DARKSDK DWORD ProcessMessagesOnly(void)
@@ -2700,7 +2837,8 @@ DARKSDK DWORD_PTR InputS(DWORD_PTR pDestStr)
 	}
 	size_t len = strlen(pString);
 	char* pDyn = AllocateDynamicString(len);
-	strcpy_s(pDyn, len + 1, pString);
+	if (pDyn)
+		strcpy_s(pDyn, len + 1, pString);
 	delete[] pString;
 	return reinterpret_cast<DWORD_PTR>(pDyn);
 }
@@ -3224,15 +3362,9 @@ DARKSDK DWORD ArrayIndexValid(DWORD_PTR dwArrayPtr)
 
 DARKSDK DWORD ArrayCount(DWORD_PTR dwArrayPtr)
 {
-	if (dwArrayPtr && IsValidArrayHandleFast(dwArrayPtr))
-	{
-		auto* pHeader = GetArrayHeader(dwArrayPtr);
-		__try
-		{
-			return (pHeader->size > 0) ? (pHeader->size - 1) : static_cast<DWORD>(-1);
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { return static_cast<DWORD>(-1); }
-	}
+	DWORD size = 0;
+	if (TryReadArraySizeFast(dwArrayPtr, &size))
+		return (size > 0) ? (size - 1) : static_cast<DWORD>(-1);
 	return static_cast<DWORD>(-1);
 }
 
@@ -3844,7 +3976,8 @@ DARKSDK DWORD_PTR ReadS(DWORD_PTR pDestStr)
 	{
 		size_t dwLength = strlen(pDatStr);
 		pString = AllocateDynamicString(dwLength);
-		strcpy_s(pString, dwLength + 1, pDatStr);
+		if (pString)
+			strcpy_s(pString, dwLength + 1, pDatStr);
 	}
 	else
 	{
@@ -4238,19 +4371,17 @@ static inline void SafeStrCopy(char* dest, DWORD_PTR src, size_t maxLen) noexcep
 	}
 }
 
-static inline void SafeCopyKnownLen(char* dest, DWORD_PTR src, size_t len) noexcept
+static inline bool SafeCopyKnownLen(char* dest, DWORD_PTR src, size_t len) noexcept
 {
-	if (!dest || len == 0) return;
+	if (!dest || len == 0) return true;
 	if (!IsPlausibleUserPointer(src))
-	{
-		dest[0] = '\0';
-		return;
-	}
+		return false;
 	__try {
 		memcpy(dest, reinterpret_cast<const char*>(src), len);
+		return true;
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) {
-		memset(dest, 0, len);
+		return false;
 	}
 }
 
@@ -4277,67 +4408,121 @@ static inline bool IsStringReadableNoThrow(DWORD_PTR ptr) noexcept
 	}
 }
 
-static int CompareStringsFaultFallback(DWORD_PTR dwSrcStr, DWORD_PTR dwDestStr, DWORD exCode, bool* outValid) noexcept
+static int CompareStringsFaultFallback(DWORD_PTR dwSrcStr, DWORD_PTR dwDestStr, DWORD exCode, DWORD_PTR faultAddr) noexcept
 {
+	const bool aPlausible = IsPlausibleUserPointer(dwSrcStr);
+	const bool bPlausible = IsPlausibleUserPointer(dwDestStr);
+	const char* sA = "";
+	const char* sB = "";
+
 	if (exCode == STATUS_GUARD_PAGE_VIOLATION)
 	{
-		// Do not re-read a guard page after its one-shot guard bit was cleared.
-		*outValid = false;
-		return 0;
+		// Identify the faulting operand from the exception record address so we
+		// map it to "" without re-reading the now-unguarded page.
+		const DWORD_PTR faultPage = faultAddr & ~static_cast<DWORD_PTR>(0xFFFULL);
+		const bool aSamePage = aPlausible && ((dwSrcStr & ~static_cast<DWORD_PTR>(0xFFFULL)) == faultPage);
+		const bool bSamePage = bPlausible && ((dwDestStr & ~static_cast<DWORD_PTR>(0xFFFULL)) == faultPage);
+		bool aIsFault = false;
+		bool bIsFault = false;
+
+		if (faultAddr != 0)
+		{
+			if (aSamePage && bSamePage)
+			{
+				aIsFault = true;
+				bIsFault = true;
+			}
+			else if (aSamePage)
+			{
+				aIsFault = true;
+			}
+			else if (bSamePage)
+			{
+				bIsFault = true;
+			}
+			else
+			{
+				constexpr DWORD_PTR kMaxScanSpan = 0x04000000ULL;
+				const DWORD_PTR aDist = (aPlausible && faultAddr >= dwSrcStr) ? (faultAddr - dwSrcStr) : ~static_cast<DWORD_PTR>(0);
+				const DWORD_PTR bDist = (bPlausible && faultAddr >= dwDestStr) ? (faultAddr - dwDestStr) : ~static_cast<DWORD_PTR>(0);
+				if (aDist < bDist && aDist < kMaxScanSpan)
+					aIsFault = true;
+				else if (bDist < aDist && bDist < kMaxScanSpan)
+					bIsFault = true;
+				else
+				{
+					// Unattributed guard fault: avoid re-reading either side.
+					aIsFault = true;
+					bIsFault = true;
+				}
+			}
+		}
+		else
+		{
+			aIsFault = true;
+			bIsFault = true;
+		}
+
+		if (!aIsFault && aPlausible && IsStringReadableNoThrow(dwSrcStr))
+			sA = reinterpret_cast<const char*>(dwSrcStr);
+		if (!bIsFault && bPlausible && IsStringReadableNoThrow(dwDestStr))
+			sB = reinterpret_cast<const char*>(dwDestStr);
 	}
-	const char* sA = IsStringReadableNoThrow(dwSrcStr) ? reinterpret_cast<const char*>(dwSrcStr) : "";
-	const char* sB = IsStringReadableNoThrow(dwDestStr) ? reinterpret_cast<const char*>(dwDestStr) : "";
+	else
+	{
+		if (aPlausible && IsStringReadableNoThrow(dwSrcStr))
+			sA = reinterpret_cast<const char*>(dwSrcStr);
+		if (bPlausible && IsStringReadableNoThrow(dwDestStr))
+			sB = reinterpret_cast<const char*>(dwDestStr);
+	}
+
 	__try {
-		*outValid = true;
 		return strcmp(sA, sB);
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) {
-		*outValid = false;
 		return 0;
 	}
 }
 
-static inline int CompareStringsFast(DWORD_PTR dwSrcStr, DWORD_PTR dwDestStr, bool* outValid) noexcept
+static inline int CompareStringsFast(DWORD_PTR dwSrcStr, DWORD_PTR dwDestStr) noexcept
 {
 	// Zero-syscall fast path: canonical user-mode range check + single strcmp
-	// under table-based x64 SEH. Fault fallback preserves DBPro semantics by
-	// mapping unreadable/unmapped operands to "".
+	// under table-based x64 SEH. Fault fallback preserves DBPro total-order
+	// semantics by mapping unreadable/unmapped/guard operands to "".
 	const char* sA = IsPlausibleUserPointer(dwSrcStr) ? reinterpret_cast<const char*>(dwSrcStr) : "";
 	const char* sB = IsPlausibleUserPointer(dwDestStr) ? reinterpret_cast<const char*>(dwDestStr) : "";
 	if (sA == sB)
-	{
-		*outValid = true;
 		return 0;
-	}
 	DWORD exCode = 0;
+	DWORD_PTR faultAddr = 0;
 	__try {
-		*outValid = true;
 		return strcmp(sA, sB);
 	}
-	__except (exCode = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-		return CompareStringsFaultFallback(dwSrcStr, dwDestStr, exCode, outValid);
+	__except (
+		exCode = GetExceptionCode(),
+		faultAddr = (GetExceptionInformation() &&
+			GetExceptionInformation()->ExceptionRecord &&
+			GetExceptionInformation()->ExceptionRecord->NumberParameters >= 2)
+			? static_cast<DWORD_PTR>(GetExceptionInformation()->ExceptionRecord->ExceptionInformation[1])
+			: 0,
+		EXCEPTION_EXECUTE_HANDLER) {
+		return CompareStringsFaultFallback(dwSrcStr, dwDestStr, exCode, faultAddr);
 	}
 }
 
 DARKSDK DWORD EqualLSS(DWORD_PTR dwSrcStr, DWORD_PTR dwDestStr)
 {
-	bool valid = false;
-	const int cmp = CompareStringsFast(dwSrcStr, dwDestStr, &valid);
-	return (valid && cmp == 0) ? 1 : 0;
+	return (CompareStringsFast(dwSrcStr, dwDestStr) == 0) ? 1 : 0;
 }
 
 DARKSDK DWORD GreaterLSS(DWORD_PTR dwSrcStr, DWORD_PTR dwDestStr)
 {
-	bool valid = false;
-	const int cmp = CompareStringsFast(dwSrcStr, dwDestStr, &valid);
-	return (valid && cmp > 0) ? 1 : 0;
+	return (CompareStringsFast(dwSrcStr, dwDestStr) > 0) ? 1 : 0;
 }
 
 DARKSDK DWORD LessLSS(DWORD_PTR dwSrcStr, DWORD_PTR dwDestStr)
 {
-	bool valid = false;
-	const int cmp = CompareStringsFast(dwSrcStr, dwDestStr, &valid);
-	return (valid && cmp < 0) ? 1 : 0;
+	return (CompareStringsFast(dwSrcStr, dwDestStr) < 0) ? 1 : 0;
 }
 
 DARKSDK DWORD NotEqualLSS(DWORD_PTR dwSrcStr, DWORD_PTR dwDestStr)
@@ -4362,14 +4547,30 @@ DARKSDK DWORD_PTR AddSSS(DWORD_PTR dwRetStr, DWORD_PTR dwSrcStrA, DWORD_PTR dwSr
 {
 	size_t lenA = SafeStrLen(dwSrcStrA);
 	size_t lenB = SafeStrLen(dwSrcStrB);
-	if (lenA > (std::numeric_limits<size_t>::max)() - lenB)
-		throw std::bad_alloc();
-	char* lpNewStr = AllocateDynamicString(lenA + lenB);
-	if (lenA > 0)
-		SafeCopyKnownLen(lpNewStr, dwSrcStrA, lenA);
-	if (lenB > 0)
-		SafeCopyKnownLen(lpNewStr + lenA, dwSrcStrB, lenB);
-	lpNewStr[lenA + lenB] = '\0';
+	if (lenA > kMaxDBProStringLen || lenB > kMaxDBProStringLen - lenA)
+	{
+		char* lpEmpty = AllocateDynamicString(0);
+		if (dwRetStr) FreeDynamicString(reinterpret_cast<void*>(dwRetStr));
+		return reinterpret_cast<DWORD_PTR>(lpEmpty);
+	}
+	const size_t plannedLen = lenA + lenB;
+	char* lpNewStr = AllocateDynamicString(plannedLen);
+	if (!lpNewStr)
+	{
+		if (dwRetStr) FreeDynamicString(reinterpret_cast<void*>(dwRetStr));
+		return 0;
+	}
+	size_t actualLen = 0;
+	if (lenA > 0 && SafeCopyKnownLen(lpNewStr, dwSrcStrA, lenA))
+		actualLen += lenA;
+	if (lenB > 0 && SafeCopyKnownLen(lpNewStr + actualLen, dwSrcStrB, lenB))
+		actualLen += lenB;
+	lpNewStr[actualLen] = '\0';
+	if (actualLen != plannedLen)
+	{
+		auto* pHeader = reinterpret_cast<DBProStringHeader*>(lpNewStr - sizeof(DBProStringHeader));
+		pHeader->size = static_cast<uint32_t>(actualLen);
+	}
 	if (dwRetStr) FreeDynamicString(reinterpret_cast<void*>(dwRetStr));
 	return reinterpret_cast<DWORD_PTR>(lpNewStr);
 }
@@ -4382,9 +4583,20 @@ DARKSDK DWORD_PTR EquateSS(DWORD_PTR dwDestStr, DWORD_PTR dwSrcStr)
 	// without a NULL check.
 	size_t len = SafeStrLen(dwSrcStr);
 	char* lpNewStr = AllocateDynamicString(len);
-	if (len > 0)
-		SafeCopyKnownLen(lpNewStr, dwSrcStr, len);
-	lpNewStr[len] = '\0';
+	if (!lpNewStr)
+	{
+		if (dwDestStr) FreeDynamicString(reinterpret_cast<void*>(dwDestStr));
+		return 0;
+	}
+	size_t actualLen = 0;
+	if (len > 0 && SafeCopyKnownLen(lpNewStr, dwSrcStr, len))
+		actualLen = len;
+	lpNewStr[actualLen] = '\0';
+	if (actualLen != len)
+	{
+		auto* pHeader = reinterpret_cast<DBProStringHeader*>(lpNewStr - sizeof(DBProStringHeader));
+		pHeader->size = static_cast<uint32_t>(actualLen);
+	}
 	if (dwDestStr) FreeDynamicString(reinterpret_cast<void*>(dwDestStr));
 	return reinterpret_cast<DWORD_PTR>(lpNewStr);
 }
@@ -5110,7 +5322,8 @@ DARKSDK DWORD_PTR Cl$(DWORD_PTR pDestStr)
 	{
 		size_t len = strlen(g_pCommandLineString);
 		lpNewStr = AllocateDynamicString(len);
-		strcpy_s(lpNewStr, len + 1, g_pCommandLineString);
+		if (lpNewStr)
+			strcpy_s(lpNewStr, len + 1, g_pCommandLineString);
 	}
 	else
 	{
@@ -5424,9 +5637,12 @@ DARKSDK void LoadArrayCore(LPSTR pFilename, DWORD_PTR dwAllocation)
 									if (*ppStr && IsDynamicHeapString(*ppStr)) FreeDynamicString(*ppStr);
 									*ppStr = nullptr;
 									char* pNewStr = AllocateDynamicString(dwStringSize);
-									if (pLineStart && dwStringSize > 0)
-										memcpy(pNewStr, pLineStart, dwStringSize);
-									pNewStr[dwStringSize] = 0;
+									if (pNewStr)
+									{
+										if (pLineStart && dwStringSize > 0)
+											memcpy(pNewStr, pLineStart, dwStringSize);
+										pNewStr[dwStringSize] = 0;
+									}
 									*ppStr = pNewStr;
 								}
 								arrindex++;

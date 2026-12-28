@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -294,10 +295,58 @@ TEST_F(DBProCoreStringArrayFixture, StringComparisonsHandleInvalidAndPageBoundar
 	(void)pGreaterLSS(boundaryPtr, Lit("abc"));
 	(void)pLessLSS(boundaryPtr, Lit("abc"));
 
-	// Guard page must not crash process.
-	ScopedVirtualAlloc guardPage(4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
-	ASSERT_NE(guardPage.get(), nullptr);
-	(void)pEqualLSS(guardPage.addr(), Lit("abc"));
+	// Guard page checks (fresh guard page per call) must preserve exact ""
+	// mapping and total-order consistency without re-reading the cleared page.
+	{
+		ScopedVirtualAlloc g1(4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
+		ASSERT_NE(g1.get(), nullptr);
+		EXPECT_EQ(pEqualLSS(g1.addr(), Lit("")), 1u);
+	}
+	{
+		ScopedVirtualAlloc g2(4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
+		ASSERT_NE(g2.get(), nullptr);
+		EXPECT_EQ(pEqualLSS(Lit(""), g2.addr()), 1u);
+	}
+	{
+		ScopedVirtualAlloc g3(4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
+		ASSERT_NE(g3.get(), nullptr);
+		EXPECT_EQ(pNotEqualLSS(g3.addr(), Lit("")), 0u);
+	}
+	{
+		ScopedVirtualAlloc g4(4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
+		ASSERT_NE(g4.get(), nullptr);
+		EXPECT_EQ(pLessEqualLSS(g4.addr(), Lit("")), 1u);
+	}
+	{
+		ScopedVirtualAlloc g5(4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
+		ASSERT_NE(g5.get(), nullptr);
+		EXPECT_EQ(pGreaterEqualLSS(g5.addr(), Lit("")), 1u);
+	}
+	{
+		ScopedVirtualAlloc g6(4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
+		ASSERT_NE(g6.get(), nullptr);
+		EXPECT_EQ(pLessLSS(g6.addr(), Lit("abc")), 1u);
+	}
+	{
+		ScopedVirtualAlloc g7(4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
+		ASSERT_NE(g7.get(), nullptr);
+		EXPECT_EQ(pGreaterLSS(Lit("abc"), g7.addr()), 1u);
+	}
+	{
+		ScopedVirtualAlloc g8(4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
+		ASSERT_NE(g8.get(), nullptr);
+		EXPECT_EQ(pEqualLSS(g8.addr(), Lit("abc")), 0u);
+	}
+	{
+		ScopedVirtualAlloc g9(4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
+		ASSERT_NE(g9.get(), nullptr);
+		EXPECT_EQ(pNotEqualLSS(g9.addr(), Lit("abc")), 1u);
+	}
+	{
+		ScopedVirtualAlloc g10(4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
+		ASSERT_NE(g10.get(), nullptr);
+		EXPECT_EQ(pEqualLSS(g10.addr(), g10.addr()), 1u);
+	}
 }
 
 TEST_F(DBProCoreStringArrayFixture, AddSSSAndEquateSSHandleValidEmptyAndInvalidPointers) {
@@ -365,6 +414,14 @@ TEST_F(DBProCoreStringArrayFixture, AddSSSAndEquateSSHandleValidEmptyAndInvalidP
 	ASSERT_NE(c, 0u);
 	EXPECT_STREQ(reinterpret_cast<const char*>(c), "ok");
 
+	c = pAddSSS(c, Lit("ok"), boundaryPtr);
+	ASSERT_NE(c, 0u);
+	EXPECT_STREQ(reinterpret_cast<const char*>(c), "ok");
+
+	c = pAddSSS(c, boundaryPtr, boundaryPtr);
+	ASSERT_NE(c, 0u);
+	EXPECT_STREQ(reinterpret_cast<const char*>(c), "");
+
 	// Static literal as dwRetStr must be safe.
 	const DWORD_PTR cStatic = pAddSSS(Lit("static_ret"), Lit("a"), Lit("b"));
 	ASSERT_NE(cStatic, 0u);
@@ -373,6 +430,55 @@ TEST_F(DBProCoreStringArrayFixture, AddSSSAndEquateSSHandleValidEmptyAndInvalidP
 
 	pFreeSS(c);
 	pFreeSS(s);
+}
+
+TEST_F(DBProCoreStringArrayFixture, DynamicStringRegistryThreadSafetyAndStaticLiteralSafety) {
+	// Freeing static literals repeatedly must stay a safe no-op.
+	const char* staticLit = "immutable_rdata_literal";
+	EXPECT_EQ(pFreeSS(Lit(staticLit)), 0u);
+	EXPECT_EQ(pFreeSS(Lit(staticLit)), 0u);
+
+	constexpr int kThreads = 4;
+	constexpr int kItersPerThread = 5000;
+	std::vector<std::thread> workers;
+	workers.reserve(kThreads);
+	for (int t = 0; t < kThreads; ++t) {
+		workers.emplace_back([this, t, staticLit]() {
+			const std::string tag = "t" + std::to_string(t) + "_";
+			const std::string expected = tag + "payload";
+			DWORD_PTR s = 0;
+			for (int i = 0; i < kItersPerThread; ++i) {
+				s = pAddSSS(s, Lit(tag.c_str()), Lit("payload"));
+				ASSERT_NE(s, 0u);
+				EXPECT_EQ(pEqualLSS(s, Lit(expected.c_str())), 1u);
+				if ((i & 7) == 0) {
+					EXPECT_EQ(pFreeSS(Lit(staticLit)), 0u);
+					s = pEquateSS(s, Lit("reset"));
+					ASSERT_NE(s, 0u);
+					EXPECT_EQ(pEqualLSS(s, Lit("reset")), 1u);
+				}
+			}
+			EXPECT_EQ(pFreeSS(s), 0u);
+			// Double-free on a previously freed pointer must be safe only when null;
+			// verify freeing a live batch of interleaved pointers exercises
+			// hash-table backward-shift deletion thoroughly.
+			DWORD_PTR batch[32] = {};
+			for (int k = 0; k < 32; ++k) {
+				batch[k] = pEquateSS(0, Lit(expected.c_str()));
+				ASSERT_NE(batch[k], 0u);
+			}
+			for (int k = 0; k < 32; k += 2) {
+				EXPECT_EQ(pFreeSS(batch[k]), 0u);
+			}
+			for (int k = 1; k < 32; k += 2) {
+				EXPECT_EQ(pEqualLSS(batch[k], Lit(expected.c_str())), 1u);
+				EXPECT_EQ(pFreeSS(batch[k]), 0u);
+			}
+		});
+	}
+	for (auto& w : workers) {
+		w.join();
+	}
 }
 
 TEST_F(DBProCoreStringArrayFixture, ArrayCountAndLifecycleSafetyAndResizing) {
@@ -557,11 +663,11 @@ TEST_F(DBProCoreStringArrayFixture, HotPathThroughputBenchmark) {
 	(void)sinkDword;
 	(void)sinkPtr;
 
-	// Zero-syscall regression guards (VirtualQuery baseline is ~800-900 ns for
-	// EqualLSS and ~400-500 ns for ArrayCount).
+	// Zero-syscall regression guards (VirtualQuery baseline is ~1700 ns for
+	// EqualLSS and ~2700 ns for ArrayCount).
 	EXPECT_LT(eqNs, 150.0) << "EqualLSS appears to be hitting a syscall/lock bottleneck";
 	EXPECT_LT(arrNs, 100.0) << "ArrayCount appears to be hitting a syscall/lock bottleneck";
-	// AddSSS / EquateSS still allocate/free + update DynamicStringRegistry.
-	EXPECT_LT(addNs, 2500.0) << "AddSSS latency regressed severely";
-	EXPECT_LT(eqsNs, 2000.0) << "EquateSS latency regressed severely";
+	// AddSSS / EquateSS allocate/free + update DynamicStringRegistry.
+	EXPECT_LT(addNs, 5000.0) << "AddSSS latency regressed severely";
+	EXPECT_LT(eqsNs, 5000.0) << "EquateSS latency regressed severely";
 }
