@@ -239,3 +239,476 @@ TEST(Basic3DEffectLifetimeTest, Slot65535IsUsableAndOutOfRangeIdsAreRejected) {
     EXPECT_EQ(universeAfterWrite, nullptr)
         << "Writing m_EffectList[65535] mutated g_pUniverse";
 }
+
+namespace {
+
+constexpr int kMaxVertexShaders = 30;
+constexpr uint32_t kErrB3DVShaderNumberIllegal = 7701;
+constexpr uint32_t kErrB3DVShaderStreamPosInvalid = 7704;
+
+struct DiagnosticContextPrefix {
+    uint32_t errorCode;
+};
+
+struct VertexShaderMirror {
+    void* pVertexShader;
+    void* pVertexDec;
+    DWORD dwDecArrayCount;
+    void* pDecArray;
+};
+static_assert(sizeof(VertexShaderMirror) == 32);
+
+struct PixelShaderMirror {
+    void* pPixelShader;
+};
+static_assert(sizeof(PixelShaderMirror) == 8);
+
+struct FullPickResultMirror {
+    int iObjectID;
+    float fPickDistance;
+    float vecPickX;
+    float vecPickY;
+    float vecPickZ;
+};
+static_assert(sizeof(FullPickResultMirror) == 20);
+
+struct Basic3DShaderSymbols {
+    HMODULE module = nullptr;
+    int (*vertexShaderExist)(int) = nullptr;
+    int (*pixelShaderExist)(int) = nullptr;
+    void (*deleteVertexShader)(int) = nullptr;
+    void (*deletePixelShader)(int) = nullptr;
+    void (*createVertexShaderFromFile)(int, DWORD_PTR) = nullptr;
+    void (*createPixelShaderFromFile)(int, DWORD_PTR) = nullptr;
+    void (*setVertexShaderStreamCount)(int, int) = nullptr;
+    void (*setVertexShaderStream)(int, int, int, int) = nullptr;
+    void (*setVertexShaderVector)(int, DWORD, int, DWORD) = nullptr;
+    void (*setVertexShaderMatrix)(int, DWORD, int, DWORD) = nullptr;
+    void (*clearLastDiagnosticContext)() = nullptr;
+    const DiagnosticContextPrefix* (*getLastDiagnosticContext)() = nullptr;
+    GlobStruct** globSlot = nullptr;
+    VertexShaderMirror* vertexShaders = nullptr;
+    PixelShaderMirror* pixelShaders = nullptr;
+    FullPickResultMirror* pickResult = nullptr;
+    void* collisionResult = nullptr;
+    void** effectList = nullptr;
+    int* nodeTreeSubDivCount = nullptr;
+
+    ~Basic3DShaderSymbols() {
+        if (module) FreeLibrary(module);
+    }
+
+    uint32_t LastError() const {
+        const auto* ctx = getLastDiagnosticContext();
+        return ctx ? ctx->errorCode : 0u;
+    }
+};
+
+bool LoadBasic3DShaderSymbols(Basic3DShaderSymbols& out) {
+    const fs::path dllPath = ResolveBasic3DDllPath();
+    EXPECT_TRUE(fs::exists(dllPath)) << "Missing: " << dllPath.string();
+    if (!fs::exists(dllPath)) return false;
+
+    out.module = LoadLibraryA(dllPath.string().c_str());
+    EXPECT_NE(out.module, nullptr) << "LoadLibrary failed for " << dllPath.string();
+    if (!out.module) return false;
+
+    out.vertexShaderExist = reinterpret_cast<int (*)(int)>(
+        GetProcAddress(out.module, "?VertexShaderExist@@YAHH@Z"));
+    out.pixelShaderExist = reinterpret_cast<int (*)(int)>(
+        GetProcAddress(out.module, "?PixelShaderExist@@YAHH@Z"));
+    out.deleteVertexShader = reinterpret_cast<void (*)(int)>(
+        GetProcAddress(out.module, "?DeleteVertexShader@@YAXH@Z"));
+    out.deletePixelShader = reinterpret_cast<void (*)(int)>(
+        GetProcAddress(out.module, "?DeletePixelShader@@YAXH@Z"));
+    out.createVertexShaderFromFile = reinterpret_cast<void (*)(int, DWORD_PTR)>(
+        GetProcAddress(out.module, "?CreateVertexShaderFromFile@@YAXH_K@Z"));
+    out.createPixelShaderFromFile = reinterpret_cast<void (*)(int, DWORD_PTR)>(
+        GetProcAddress(out.module, "?CreatePixelShaderFromFile@@YAXH_K@Z"));
+    out.setVertexShaderStreamCount = reinterpret_cast<void (*)(int, int)>(
+        GetProcAddress(out.module, "?SetVertexShaderStreamCount@@YAXHH@Z"));
+    out.setVertexShaderStream = reinterpret_cast<void (*)(int, int, int, int)>(
+        GetProcAddress(out.module, "?SetVertexShaderStream@@YAXHHHH@Z"));
+    out.setVertexShaderVector = reinterpret_cast<void (*)(int, DWORD, int, DWORD)>(
+        GetProcAddress(out.module, "?SetVertexShaderVector@@YAXHKHK@Z"));
+    out.setVertexShaderMatrix = reinterpret_cast<void (*)(int, DWORD, int, DWORD)>(
+        GetProcAddress(out.module, "?SetVertexShaderMatrix@@YAXHKHK@Z"));
+    out.clearLastDiagnosticContext = reinterpret_cast<void (*)()>(
+        GetProcAddress(out.module, "?ClearLastDiagnosticContext@@YAXXZ"));
+    out.getLastDiagnosticContext = reinterpret_cast<const DiagnosticContextPrefix* (*)()>(
+        GetProcAddress(out.module, "?GetLastDiagnosticContext@@YAPEBUDBP_DiagnosticContext@@XZ"));
+    out.globSlot = reinterpret_cast<GlobStruct**>(
+        GetProcAddress(out.module, "?g_pGlob@@3PEAUGlobStruct@@EA"));
+    out.vertexShaders = reinterpret_cast<VertexShaderMirror*>(
+        GetProcAddress(out.module, "?m_VertexShaders@@3PAUsVertexShader@@A"));
+    out.pixelShaders = reinterpret_cast<PixelShaderMirror*>(
+        GetProcAddress(out.module, "?m_PixelShaders@@3PAUsPixelShader@@A"));
+    out.pickResult = reinterpret_cast<FullPickResultMirror*>(
+        GetProcAddress(out.module, "?g_DBPROPickResult@@3UsFullPickResult@@A"));
+    out.collisionResult = reinterpret_cast<void*>(
+        GetProcAddress(out.module, "?g_DBPROCollisionResult@@3UsFullCollisionResult@@A"));
+    out.effectList = reinterpret_cast<void**>(
+        GetProcAddress(out.module, "?m_EffectList@@3PAPEAUsEffectItem@@A"));
+    out.nodeTreeSubDivCount = reinterpret_cast<int*>(
+        GetProcAddress(out.module, "?g_iNodeTreeSubDivisionCount@@3HA"));
+
+    EXPECT_NE(out.vertexShaderExist, nullptr);
+    EXPECT_NE(out.pixelShaderExist, nullptr);
+    EXPECT_NE(out.deleteVertexShader, nullptr);
+    EXPECT_NE(out.deletePixelShader, nullptr);
+    EXPECT_NE(out.createVertexShaderFromFile, nullptr);
+    EXPECT_NE(out.createPixelShaderFromFile, nullptr);
+    EXPECT_NE(out.setVertexShaderStreamCount, nullptr);
+    EXPECT_NE(out.setVertexShaderStream, nullptr);
+    EXPECT_NE(out.setVertexShaderVector, nullptr);
+    EXPECT_NE(out.setVertexShaderMatrix, nullptr);
+    EXPECT_NE(out.clearLastDiagnosticContext, nullptr);
+    EXPECT_NE(out.getLastDiagnosticContext, nullptr);
+    EXPECT_NE(out.globSlot, nullptr);
+    EXPECT_NE(out.vertexShaders, nullptr);
+    EXPECT_NE(out.pixelShaders, nullptr);
+    EXPECT_NE(out.pickResult, nullptr);
+    EXPECT_NE(out.collisionResult, nullptr);
+    EXPECT_NE(out.effectList, nullptr);
+    EXPECT_NE(out.nodeTreeSubDivCount, nullptr);
+
+    if (!out.vertexShaderExist || !out.pixelShaderExist ||
+        !out.deleteVertexShader || !out.deletePixelShader ||
+        !out.createVertexShaderFromFile || !out.createPixelShaderFromFile ||
+        !out.setVertexShaderStreamCount || !out.setVertexShaderStream ||
+        !out.setVertexShaderVector || !out.setVertexShaderMatrix ||
+        !out.clearLastDiagnosticContext || !out.getLastDiagnosticContext ||
+        !out.globSlot || !out.vertexShaders || !out.pixelShaders ||
+        !out.pickResult || !out.collisionResult || !out.effectList ||
+        !out.nodeTreeSubDivCount) {
+        return false;
+    }
+
+    *out.globSlot = &GetTestGlob();
+    out.clearLastDiagnosticContext();
+    return true;
+}
+
+DWORD CallIntFnWithSeh(int (*fn)(int), int id, int* outRet) {
+    __try {
+        *outRet = fn(id);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+}
+
+DWORD CallCreateShaderWithSeh(void (*fn)(int, DWORD_PTR), int id, DWORD_PTR path) {
+    __try {
+        fn(id, path);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+}
+
+DWORD CallStreamCountWithSeh(void (*fn)(int, int), int id, int count) {
+    __try {
+        fn(id, count);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+}
+
+DWORD CallStreamWithSeh(void (*fn)(int, int, int, int), int id, int pos, int usage, int type) {
+    __try {
+        fn(id, pos, usage, type);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+}
+
+DWORD CallConstWithSeh(void (*fn)(int, DWORD, int, DWORD), int id, DWORD reg, int idx, DWORD count) {
+    __try {
+        fn(id, reg, idx, count);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+}
+
+}  // namespace
+
+TEST(Basic3DShaderBoundsTest, ShaderArraysDoNotOverlapAdjacentGlobals) {
+    Basic3DShaderSymbols b3d;
+    ASSERT_TRUE(LoadBasic3DShaderSymbols(b3d));
+
+    const uintptr_t vsStart = reinterpret_cast<uintptr_t>(b3d.vertexShaders);
+    constexpr size_t kVsBytes = kMaxVertexShaders * sizeof(VertexShaderMirror);
+    const uintptr_t psStart = reinterpret_cast<uintptr_t>(b3d.pixelShaders);
+    constexpr size_t kPsBytes = kMaxVertexShaders * sizeof(PixelShaderMirror);
+    const uintptr_t pickAddr = reinterpret_cast<uintptr_t>(b3d.pickResult);
+    const uintptr_t subDivAddr = reinterpret_cast<uintptr_t>(b3d.nodeTreeSubDivCount);
+    const uintptr_t effectStart = reinterpret_cast<uintptr_t>(b3d.effectList);
+    constexpr size_t kEffectBytes = (65535u + 1u) * sizeof(void*);
+
+    EXPECT_FALSE(RangesOverlap(vsStart, kVsBytes, psStart, kPsBytes));
+    EXPECT_FALSE(RangesOverlap(vsStart, kVsBytes, pickAddr, sizeof(FullPickResultMirror)));
+    EXPECT_FALSE(RangesOverlap(vsStart, kVsBytes, subDivAddr, sizeof(int)));
+    EXPECT_FALSE(RangesOverlap(vsStart, kVsBytes, effectStart, kEffectBytes));
+
+    EXPECT_FALSE(RangesOverlap(psStart, kPsBytes, pickAddr, sizeof(FullPickResultMirror)));
+    EXPECT_FALSE(RangesOverlap(psStart, kPsBytes, subDivAddr, sizeof(int)));
+    EXPECT_FALSE(RangesOverlap(psStart, kPsBytes, effectStart, kEffectBytes));
+}
+
+TEST(Basic3DShaderBoundsTest, VertexShaderOutOfRangeIdsRejectedAndPreservePickResult) {
+    Basic3DShaderSymbols b3d;
+    ASSERT_TRUE(LoadBasic3DShaderSymbols(b3d));
+
+    const FullPickResultMirror savedPick = *b3d.pickResult;
+    const FullPickResultMirror sentinelPick{42, 12.5f, 1.0f, 2.0f, 3.0f};
+    *b3d.pickResult = sentinelPick;
+
+    int existNeg = -1, existMax = -1, existOver = -1;
+    b3d.clearLastDiagnosticContext();
+    const DWORD existNegExc = CallIntFnWithSeh(b3d.vertexShaderExist, -1, &existNeg);
+    const uint32_t existNegErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD existMaxExc = CallIntFnWithSeh(b3d.vertexShaderExist, kMaxVertexShaders, &existMax);
+    const uint32_t existMaxErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD existOverExc = CallIntFnWithSeh(b3d.vertexShaderExist, kMaxVertexShaders + 1, &existOver);
+    const uint32_t existOverErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD delNegExc = CallDeleteEffectWithSeh(b3d.deleteVertexShader, -1);
+    const uint32_t delNegErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD delMaxExc = CallDeleteEffectWithSeh(b3d.deleteVertexShader, kMaxVertexShaders);
+    const uint32_t delMaxErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD delOverExc = CallDeleteEffectWithSeh(b3d.deleteVertexShader, kMaxVertexShaders + 1);
+    const uint32_t delOverErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD createMaxExc = CallCreateShaderWithSeh(b3d.createVertexShaderFromFile, kMaxVertexShaders, 0);
+    const uint32_t createMaxErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD streamCountMaxExc = CallStreamCountWithSeh(b3d.setVertexShaderStreamCount, kMaxVertexShaders, 1);
+    const uint32_t streamCountMaxErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD streamMaxExc = CallStreamWithSeh(b3d.setVertexShaderStream, kMaxVertexShaders, 1, 0, 2);
+    const uint32_t streamMaxErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD vecMaxExc = CallConstWithSeh(b3d.setVertexShaderVector, kMaxVertexShaders, 0, 0, 1);
+    const uint32_t vecMaxErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD matMaxExc = CallConstWithSeh(b3d.setVertexShaderMatrix, kMaxVertexShaders, 0, 0, 1);
+    const uint32_t matMaxErr = b3d.LastError();
+
+    const FullPickResultMirror pickAfter = *b3d.pickResult;
+    *b3d.pickResult = savedPick;
+
+    EXPECT_EQ(existNegExc, 0u);
+    EXPECT_EQ(existNeg, 0);
+    EXPECT_EQ(existNegErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(existMaxExc, 0u);
+    EXPECT_EQ(existMax, 0) << "VertexShaderExist(30) read past m_VertexShaders[0..29] into g_DBPROPickResult";
+    EXPECT_EQ(existMaxErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(existOverExc, 0u);
+    EXPECT_EQ(existOver, 0);
+    EXPECT_EQ(existOverErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(delNegExc, 0u);
+    EXPECT_EQ(delNegErr, kErrB3DVShaderNumberIllegal);
+    EXPECT_EQ(delMaxExc, 0u) << "DeleteVertexShader(30) crashed releasing g_DBPROPickResult";
+    EXPECT_EQ(delMaxErr, kErrB3DVShaderNumberIllegal);
+    EXPECT_EQ(delOverExc, 0u);
+    EXPECT_EQ(delOverErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(createMaxExc, 0u) << "CreateVertexShaderFromFile(30) crashed releasing g_DBPROPickResult";
+    EXPECT_EQ(createMaxErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(streamCountMaxExc, 0u);
+    EXPECT_EQ(streamCountMaxErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(streamMaxExc, 0u);
+    EXPECT_EQ(streamMaxErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(vecMaxExc, 0u);
+    EXPECT_EQ(vecMaxErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(matMaxExc, 0u);
+    EXPECT_EQ(matMaxErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(pickAfter.iObjectID, sentinelPick.iObjectID);
+    EXPECT_EQ(pickAfter.fPickDistance, sentinelPick.fPickDistance);
+    EXPECT_EQ(pickAfter.vecPickX, sentinelPick.vecPickX);
+    EXPECT_EQ(pickAfter.vecPickY, sentinelPick.vecPickY);
+    EXPECT_EQ(pickAfter.vecPickZ, sentinelPick.vecPickZ)
+        << "Out-of-range vertex shader call corrupted g_DBPROPickResult";
+}
+
+TEST(Basic3DShaderBoundsTest, PixelShaderOutOfRangeIdsRejectedAndPreserveNodeTreeDepth) {
+    Basic3DShaderSymbols b3d;
+    ASSERT_TRUE(LoadBasic3DShaderSymbols(b3d));
+
+    const int savedSubDiv = *b3d.nodeTreeSubDivCount;
+    constexpr int kSentinelSubDiv = 7;
+    *b3d.nodeTreeSubDivCount = kSentinelSubDiv;
+
+    int existNeg = -1, existMax = -1, existOver = -1;
+    b3d.clearLastDiagnosticContext();
+    const DWORD existNegExc = CallIntFnWithSeh(b3d.pixelShaderExist, -1, &existNeg);
+    const uint32_t existNegErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD existMaxExc = CallIntFnWithSeh(b3d.pixelShaderExist, kMaxVertexShaders, &existMax);
+    const uint32_t existMaxErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD existOverExc = CallIntFnWithSeh(b3d.pixelShaderExist, kMaxVertexShaders + 1, &existOver);
+    const uint32_t existOverErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD delNegExc = CallDeleteEffectWithSeh(b3d.deletePixelShader, -1);
+    const uint32_t delNegErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD delMaxExc = CallDeleteEffectWithSeh(b3d.deletePixelShader, kMaxVertexShaders);
+    const uint32_t delMaxErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD delOverExc = CallDeleteEffectWithSeh(b3d.deletePixelShader, kMaxVertexShaders + 1);
+    const uint32_t delOverErr = b3d.LastError();
+
+    b3d.clearLastDiagnosticContext();
+    const DWORD createMaxExc = CallCreateShaderWithSeh(b3d.createPixelShaderFromFile, kMaxVertexShaders, 0);
+    const uint32_t createMaxErr = b3d.LastError();
+
+    const int subDivAfter = *b3d.nodeTreeSubDivCount;
+    *b3d.nodeTreeSubDivCount = savedSubDiv;
+
+    EXPECT_EQ(existNegExc, 0u);
+    EXPECT_EQ(existNeg, 0);
+    EXPECT_EQ(existNegErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(existMaxExc, 0u);
+    EXPECT_EQ(existMax, 0) << "PixelShaderExist(30) read past m_PixelShaders[0..29] into g_iNodeTreeSubDivisionCount";
+    EXPECT_EQ(existMaxErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(existOverExc, 0u);
+    EXPECT_EQ(existOver, 0);
+    EXPECT_EQ(existOverErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(delNegExc, 0u);
+    EXPECT_EQ(delNegErr, kErrB3DVShaderNumberIllegal);
+    EXPECT_EQ(delMaxExc, 0u) << "DeletePixelShader(30) crashed releasing g_iNodeTreeSubDivisionCount";
+    EXPECT_EQ(delMaxErr, kErrB3DVShaderNumberIllegal);
+    EXPECT_EQ(delOverExc, 0u);
+    EXPECT_EQ(delOverErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(createMaxExc, 0u) << "CreatePixelShaderFromFile(30) crashed releasing g_iNodeTreeSubDivisionCount";
+    EXPECT_EQ(createMaxErr, kErrB3DVShaderNumberIllegal);
+
+    EXPECT_EQ(subDivAfter, kSentinelSubDiv)
+        << "Out-of-range pixel shader call corrupted g_iNodeTreeSubDivisionCount";
+}
+
+TEST(Basic3DShaderBoundsTest, ValidBoundarySlotsAndStreamPosOneBasedGuard) {
+    Basic3DShaderSymbols b3d;
+    ASSERT_TRUE(LoadBasic3DShaderSymbols(b3d));
+
+    const FullPickResultMirror savedPick = *b3d.pickResult;
+    const int savedSubDiv = *b3d.nodeTreeSubDivCount;
+    const VertexShaderMirror savedVs0 = b3d.vertexShaders[0];
+    const VertexShaderMirror savedVsLast = b3d.vertexShaders[kMaxVertexShaders - 1];
+    const PixelShaderMirror savedPs0 = b3d.pixelShaders[0];
+    const PixelShaderMirror savedPsLast = b3d.pixelShaders[kMaxVertexShaders - 1];
+
+    *b3d.pickResult = {};
+    *b3d.nodeTreeSubDivCount = 0;
+
+    // Slots 0 and MAX_VERTEX_SHADERS - 1 (29) are valid and disjoint from adjacent globals.
+    int dummyMarker = 0;
+    b3d.vertexShaders[0].pVertexShader = nullptr;
+    b3d.vertexShaders[kMaxVertexShaders - 1].pVertexShader = nullptr;
+    b3d.pixelShaders[0].pPixelShader = nullptr;
+    b3d.pixelShaders[kMaxVertexShaders - 1].pPixelShader = nullptr;
+
+    b3d.clearLastDiagnosticContext();
+    EXPECT_EQ(b3d.vertexShaderExist(0), 0);
+    EXPECT_EQ(b3d.LastError(), 0u);
+    EXPECT_EQ(b3d.vertexShaderExist(kMaxVertexShaders - 1), 0);
+    EXPECT_EQ(b3d.LastError(), 0u);
+    EXPECT_EQ(b3d.pixelShaderExist(0), 0);
+    EXPECT_EQ(b3d.LastError(), 0u);
+    EXPECT_EQ(b3d.pixelShaderExist(kMaxVertexShaders - 1), 0);
+    EXPECT_EQ(b3d.LastError(), 0u);
+
+    b3d.vertexShaders[0].pVertexShader = &dummyMarker;
+    b3d.vertexShaders[kMaxVertexShaders - 1].pVertexShader = &dummyMarker;
+    b3d.pixelShaders[0].pPixelShader = &dummyMarker;
+    b3d.pixelShaders[kMaxVertexShaders - 1].pPixelShader = &dummyMarker;
+
+    EXPECT_EQ(b3d.vertexShaderExist(0), 1);
+    EXPECT_EQ(b3d.vertexShaderExist(kMaxVertexShaders - 1), 1);
+    EXPECT_EQ(b3d.pixelShaderExist(0), 1);
+    EXPECT_EQ(b3d.pixelShaderExist(kMaxVertexShaders - 1), 1);
+    EXPECT_EQ(b3d.pickResult->iObjectID, 0);
+    EXPECT_EQ(*b3d.nodeTreeSubDivCount, 0);
+
+    // Clear fake pointers before invoking DeleteVertexShader/stream allocation.
+    b3d.vertexShaders[0] = {};
+    b3d.vertexShaders[kMaxVertexShaders - 1] = {};
+    b3d.pixelShaders[0] = {};
+    b3d.pixelShaders[kMaxVertexShaders - 1] = {};
+
+    // Uninitialized slot with iPos == 0 must reject with 7704 rather than indexing pDecArray[-1].
+    b3d.clearLastDiagnosticContext();
+    const DWORD nullStreamZeroExc = CallStreamWithSeh(b3d.setVertexShaderStream, 0, 0, 0, 2);
+    const uint32_t nullStreamZeroErr = b3d.LastError();
+    EXPECT_EQ(nullStreamZeroExc, 0u) << "SetVertexShaderStream(0, 0, ...) crashed indexing NULL[-1]";
+    EXPECT_EQ(nullStreamZeroErr, kErrB3DVShaderStreamPosInvalid);
+
+    // Only exercise allocated iPos == 0 once the underflow guard is proven safe above.
+    if (nullStreamZeroExc == 0u && nullStreamZeroErr == kErrB3DVShaderStreamPosInvalid) {
+        b3d.clearLastDiagnosticContext();
+        EXPECT_EQ(CallStreamCountWithSeh(b3d.setVertexShaderStreamCount, 0, 1), 0u);
+        EXPECT_EQ(b3d.LastError(), 0u);
+
+        b3d.clearLastDiagnosticContext();
+        EXPECT_EQ(CallStreamWithSeh(b3d.setVertexShaderStream, 0, 0, 0, 2), 0u);
+        EXPECT_EQ(b3d.LastError(), kErrB3DVShaderStreamPosInvalid);
+
+        b3d.clearLastDiagnosticContext();
+        EXPECT_EQ(CallStreamWithSeh(b3d.setVertexShaderStream, 0, 1, 0, 2), 0u);
+        EXPECT_EQ(b3d.LastError(), 0u);
+
+        b3d.clearLastDiagnosticContext();
+        EXPECT_EQ(CallStreamWithSeh(b3d.setVertexShaderStream, 0, 2, 0, 2), 0u);
+        EXPECT_EQ(b3d.LastError(), kErrB3DVShaderStreamPosInvalid);
+
+        b3d.clearLastDiagnosticContext();
+        EXPECT_EQ(CallStreamCountWithSeh(b3d.setVertexShaderStreamCount, kMaxVertexShaders - 1, 1), 0u);
+        EXPECT_EQ(b3d.LastError(), 0u);
+
+        b3d.deleteVertexShader(0);
+        b3d.deleteVertexShader(kMaxVertexShaders - 1);
+    }
+
+    b3d.vertexShaders[0] = savedVs0;
+    b3d.vertexShaders[kMaxVertexShaders - 1] = savedVsLast;
+    b3d.pixelShaders[0] = savedPs0;
+    b3d.pixelShaders[kMaxVertexShaders - 1] = savedPsLast;
+    *b3d.pickResult = savedPick;
+    *b3d.nodeTreeSubDivCount = savedSubDiv;
+}

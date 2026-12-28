@@ -5558,7 +5558,7 @@ DARKSDK_DLL void SetVertexShaderOn ( int iID, int iShader )
 		return;
 
 	// validate shader
-	if ( iShader < 0 || iShader > MAX_VERTEX_SHADERS )
+	if ( iShader < 0 || iShader >= MAX_VERTEX_SHADERS )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERNUMBERILLEGAL);
 		return;
@@ -5822,7 +5822,7 @@ DARKSDK_DLL void SetVertexShaderStreamCount ( int iID, int iCount )
 	// set the size of the stream buffer
 
 	// check the id is valid
-	if ( iID < 0 || iID > MAX_VERTEX_SHADERS )
+	if ( iID < 0 || iID >= MAX_VERTEX_SHADERS )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERNUMBERILLEGAL);
 		return;
@@ -5861,14 +5861,14 @@ DARKSDK_DLL void SetVertexShaderStreamCount ( int iID, int iCount )
 DARKSDK_DLL void SetVertexShaderStream ( int iID, int iPos, int iDataUsage, int iDataType )
 {
 	// check the id is valid
-	if ( iID < 0 || iID > MAX_VERTEX_SHADERS )
+	if ( iID < 0 || iID >= MAX_VERTEX_SHADERS )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERNUMBERILLEGAL);
 		return;
 	}
 
 	// make sure the dec pos is ok
-	if ( iPos < 0 || iPos > (int)m_VertexShaders [ iID ].dwDecArrayCount )
+	if ( iPos < 1 || iPos > (int)m_VertexShaders [ iID ].dwDecArrayCount || m_VertexShaders [ iID ].pDecArray == NULL )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERSTREAMPOSINVALID);
 		return;
@@ -5969,7 +5969,7 @@ DARKSDK_DLL void SetVertexShaderStream ( int iID, int iPos, int iDataUsage, int 
 DARKSDK_DLL void CreateVertexShaderFromFile ( int iID, SDK_LPSTR szFile )
 {
 	// check the id is valid
-	if ( iID < 0 || iID > MAX_VERTEX_SHADERS )
+	if ( iID < 0 || iID >= MAX_VERTEX_SHADERS )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERNUMBERILLEGAL);
 		return;
@@ -6010,7 +6010,7 @@ DARKSDK_DLL void CreateVertexShaderFromFile ( int iID, SDK_LPSTR szFile )
 DARKSDK_DLL void SetVertexShaderVector ( int iID, DWORD dwRegister, int iVector, DWORD [[maybe_unused]] dwConstantCount )
 {
 	// vertify shader valid
-	if ( iID < 0 || iID > MAX_VERTEX_SHADERS )
+	if ( iID < 0 || iID >= MAX_VERTEX_SHADERS )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERNUMBERILLEGAL);
 		return;
@@ -6024,7 +6024,7 @@ DARKSDK_DLL void SetVertexShaderVector ( int iID, DWORD dwRegister, int iVector,
 DARKSDK_DLL void SetVertexShaderMatrix ( int iID, DWORD dwRegister, int iMatrix, DWORD [[maybe_unused]] dwConstantCount )
 {
 	// vertify shader valid
-	if ( iID < 0 || iID > MAX_VERTEX_SHADERS )
+	if ( iID < 0 || iID >= MAX_VERTEX_SHADERS )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERNUMBERILLEGAL);
 		return;
@@ -6038,7 +6038,7 @@ DARKSDK_DLL void SetVertexShaderMatrix ( int iID, DWORD dwRegister, int iMatrix,
 DARKSDK_DLL void DeleteVertexShader ( int iShader )
 {
 	// vertify shader valid
-	if ( iShader < 0 || iShader > MAX_VERTEX_SHADERS )
+	if ( iShader < 0 || iShader >= MAX_VERTEX_SHADERS )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERNUMBERILLEGAL);
 		return;
@@ -6046,6 +6046,7 @@ DARKSDK_DLL void DeleteVertexShader ( int iShader )
 
 	// free vertex dec array
 	SAFE_DELETE_ARRAY ( m_VertexShaders [ iShader ].pDecArray );
+	m_VertexShaders [ iShader ].dwDecArrayCount = 0;
 
 	// free vertex shader objects
 	if ( m_VertexShaders [ iShader ].pVertexShader )
@@ -6067,7 +6068,7 @@ DARKSDK_DLL void SetPixelShaderOn ( int iID, int iShader )
 		return;
 
 	// verify shader
-	if ( iShader < 0 || iShader > MAX_VERTEX_SHADERS )
+	if ( iShader < 0 || iShader >= MAX_VERTEX_SHADERS )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERNUMBERILLEGAL);
 		return;
@@ -6110,7 +6111,7 @@ DARKSDK_DLL void SetPixelShaderTexture ( int iShaderObject, int iSlot, int iText
 DARKSDK_DLL void CreatePixelShaderFromFile ( int iID, SDK_LPSTR szFile )
 {
 	// check the id is valid
-	if ( iID < 0 || iID > MAX_VERTEX_SHADERS )
+	if ( iID < 0 || iID >= MAX_VERTEX_SHADERS )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERNUMBERILLEGAL);
 		return;
@@ -6139,7 +6140,7 @@ DARKSDK_DLL void CreatePixelShaderFromFile ( int iID, SDK_LPSTR szFile )
 DARKSDK_DLL void DeletePixelShader ( int iShader )
 {
 	// vertify shader valid
-	if ( iShader < 0 || iShader > MAX_VERTEX_SHADERS )
+	if ( iShader < 0 || iShader >= MAX_VERTEX_SHADERS )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERNUMBERILLEGAL);
 		return;
@@ -9658,7 +9659,7 @@ DARKSDK_DLL int GetMeshExist ( int iID )
 DARKSDK_DLL SDK_BOOL PixelShaderExist ( int iShader )
 {
 	// if shader value valid
-	if ( iShader < 0 || iShader > MAX_VERTEX_SHADERS )
+	if ( iShader < 0 || iShader >= MAX_VERTEX_SHADERS )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERNUMBERILLEGAL);
 		return 0;
@@ -9674,7 +9675,7 @@ DARKSDK_DLL SDK_BOOL PixelShaderExist ( int iShader )
 DARKSDK_DLL SDK_BOOL VertexShaderExist ( int iShader )
 {
 	// if shader value valid
-	if ( iShader < 0 || iShader > MAX_VERTEX_SHADERS )
+	if ( iShader < 0 || iShader >= MAX_VERTEX_SHADERS )
 	{
 		RunTimeError(RUNTIMEERROR_B3DVSHADERNUMBERILLEGAL);
 		return 0;
