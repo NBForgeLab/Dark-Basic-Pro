@@ -59,7 +59,6 @@ target_link_libraries(dbp_plugin_sound PRIVATE
     msacm32
     user32
     gdi32
-    advapi32
 )
 
 # Deploy into the FPSC checkout after every build (see cmake/DBPDeploy.cmake).
