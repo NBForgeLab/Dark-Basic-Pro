@@ -1,56 +1,39 @@
 #ifndef _CSOUNDDATA_H_
 #define _CSOUNDDATA_H_
 
-//#define INITGUID
-//#include <dxerr8.h>
-//#include <cguid.h>
-//#include < D3DX8.h >
-#include < D3DX9.h >
-#include "dsutil.h"
+#include <cstdint>
+#include <memory>
 
-//#define DARKSDK __declspec ( dllexport )
+struct IXAudio2SourceVoice;
+struct PcmSoundData;
 
-struct sSoundData
-{
-	CSound*				        pSound;
-	IDirectSound3DBuffer8*		pDSBuffer3D;
-
-	bool						b3D;
-	bool						bPlaying;
-	bool						bLoop;
-	bool						bPause;
-	int							iVolume;
-	int							iPan;
-	bool						bRecorded;
-
-	int							iLoopStartPos;
-	int							iLoopEndPos;
-
-
-	D3DXVECTOR3					vecPosition;
-	D3DXVECTOR3					vecLast;
-
-	sSoundData ( )
-	{
-		pSound	     = NULL;
-		pDSBuffer3D  = NULL;
-
-		b3D     = false;
-		bLoop   = false;
-		bPause  = false;
-		iVolume = 0;
-		iPan    = 0;
-		bRecorded = false;
-
-		vecPosition         = D3DXVECTOR3 ( 0.0f, 0.0f, 0.0f );
-		vecLast				= D3DXVECTOR3 ( 0.0f, 0.0f, 0.0f );
-	}
-
-	~sSoundData ( )
-	{
-		if(pSound) { delete pSound; pSound=NULL; }
-		if(pDSBuffer3D) { pDSBuffer3D->Release(); pDSBuffer3D=NULL; }
-	}
+struct SoundVec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
 };
 
-#endif _CSOUNDDATA_H_
+struct sSoundData {
+    std::shared_ptr<const PcmSoundData> pcmData;
+    IXAudio2SourceVoice*                pVoice = nullptr;
+
+    bool        b3D = false;
+    bool        bPlaying = false;
+    bool        bLoop = false;
+    bool        bPause = false;
+    bool        bRecorded = false;
+    bool        bVolumeIsDb = false;
+    bool        bSpatialDirty = true;
+
+    int         iVolume = 100;
+    int         iPan = 0;
+    int         iFrequency = 22050;
+    int         iLoopStartPos = -1;
+    int         iLoopEndPos = -1;
+
+    uint64_t    uAppliedListenerVersion = 0;
+    SoundVec3   vecPosition{};
+    SoundVec3   vecLast{};
+};
+
+#endif // _CSOUNDDATA_H_

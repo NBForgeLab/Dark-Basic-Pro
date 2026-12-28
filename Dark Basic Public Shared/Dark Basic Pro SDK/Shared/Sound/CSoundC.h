@@ -4,12 +4,15 @@
 //////////////////////////////////////////////////////////////////////////////////
 // INCLUDES / LIBS ///////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////////
-#pragma comment ( lib, "d3dx9.lib" )
-#include <D3DX9.h>
+#include <windows.h>
+#include <mmreg.h>
 
-#include "csoundmanagerc.h"
-#include "csounddatac.h"
-//////////////////////////////////////////////////////////////////////////////////
+#include "CSoundManagerC.h"
+#include "CSoundDataC.h"
+
+// Forward declarations preserve exact legacy x64 export names without DirectSound.
+struct IDirectSound8;
+struct IDirectSound3DBuffer;
 
 //////////////////////////////////////////////////////////////////////////////////
 // DEFINES ///////////////////////////////////////////////////////////////////////
@@ -17,17 +20,11 @@
 
 #ifndef DARKSDK_COMPILE
 	#define DARKSDK __declspec ( dllexport )
-	#define DBPRO_GLOBAL 
+	#define DBPRO_GLOBAL
 #else
 	#define DARKSDK static
 	#define DBPRO_GLOBAL static
 #endif
-
-//////////////////////////////////////////////////////////////////////////////////
-//////////////////////////////////////////////////////////////////////////////////
-
-
-
 
 //////////////////////////////////////////////////////////////////////////////////
 // PUBLIC FUNCTIONS //////////////////////////////////////////////////////////////
@@ -53,83 +50,76 @@ DARKSDK bool UpdatePtr ( int iID );
 DARKSDK sSoundData* GetSound( int iID );
 
 // loading commands
-DARKSDK void LoadSound			   ( LPSTR szFilename, int iID );			// load sound file
+DARKSDK void LoadSound			   ( LPSTR szFilename, int iID );
 DARKSDK void LoadSound			   ( LPSTR szFilename, int iID, int iFlag );
 DARKSDK void LoadSound			   ( LPSTR szFilename, int iID, int iFlag, int iSilentFail );
 DARKSDK void LoadSound			   ( LPSTR szFilename, int iID, int iFlag, int iSilentFail, int iGlobalSound );
-DARKSDK void CloneSound			   ( int iDestination, int iSource );		// clone sound id
-DARKSDK void DeleteSound		   ( int iID );								// delete sound
+DARKSDK void CloneSound			   ( int iDestination, int iSource );
+DARKSDK void DeleteSound		   ( int iID );
 
 // playing commands
-DARKSDK void PlaySound			   ( int iID );								// play sound
-DARKSDK void PlaySoundOffset	   ( int iID, int iOffset );				// play sound at offset position
-DARKSDK void LoopSound			   ( int iID );								// loop sound
+DARKSDK void PlaySound			   ( int iID );
+DARKSDK void PlaySoundOffset	   ( int iID, int iOffset );
+DARKSDK void LoopSound			   ( int iID );
 DARKSDK void LoopSound			   ( int iID, int iStart );
 DARKSDK void LoopSound			   ( int iID, int iStart, int iEnd );
 DARKSDK void LoopSound			   ( int iID, int iStart, int iEnd, int iInitialPos );
 
-DARKSDK void StopSound			   ( int iID );								// stop sound
-DARKSDK void ResumeSound		   ( int iID );								// resume sound
-DARKSDK void PauseSound			   ( int iID );								// pause sound
+DARKSDK void StopSound			   ( int iID );
+DARKSDK void ResumeSound		   ( int iID );
+DARKSDK void PauseSound			   ( int iID );
 
 // sound properties commands
-DARKSDK void SetSoundPan           ( int iID, int iPan );					// set sound pan
-DARKSDK void SetSoundSpeed		   ( int iID, int iFrequency );				// set sound speed / frequency
-DARKSDK void SetSoundVolume		   ( int iID, int iVolume );				// set sound volume
+DARKSDK void SetSoundPan           ( int iID, int iPan );
+DARKSDK void SetSoundSpeed		   ( int iID, int iFrequency );
+DARKSDK void SetSoundVolume		   ( int iID, int iVolume );
 
 // recording commands
-DARKSDK void RecordSound           ( int iID );								// record sound
+DARKSDK void RecordSound           ( int iID );
 DARKSDK void RecordSound		   ( int iID, int iCaptureDuration );
-DARKSDK void StopRecordingSound    ( void );								// stop recording session
-DARKSDK void SaveSound             ( LPSTR szFilename, int iID );			// save sound to disk
+DARKSDK void StopRecordingSound    ( void );
+DARKSDK void SaveSound             ( LPSTR szFilename, int iID );
 
 // 3D sound commands
-DARKSDK void Load3DSound           ( LPSTR szFilename, int iID );			// load a sound in 3D space
+DARKSDK void Load3DSound           ( LPSTR szFilename, int iID );
 DARKSDK void Load3DSound           ( LPSTR szFilename, int iID, int iSilentFail );
 DARKSDK void Load3DSound           ( LPSTR szFilename, int iID, int iSilentFail, int iGlobalSound );
-DARKSDK void PositionSound         ( int iID, float fX, float fY, float fZ );	// position sound
-DARKSDK void PositionListener	   ( float fX, float fY, float fZ );	// position sound listener
-DARKSDK void RotateListener		   ( float fX, float fY, float fZ );		// rotate the listening point
+DARKSDK void PositionSound         ( int iID, float fX, float fY, float fZ );
+DARKSDK void PositionListener	   ( float fX, float fY, float fZ );
+DARKSDK void RotateListener		   ( float fX, float fY, float fZ );
 DARKSDK void ScaleListener		   ( float fScale );
-DARKSDK void SetEAX				   ( int iEffect ) ;
+DARKSDK void SetEAX				   ( int iEffect );
 
 // get properties commands
-DARKSDK int  GetSoundExist         ( int iID );								// does sound exist?
-DARKSDK int  GetSoundType          ( int iID );								// get sound type - normal or 3D
-DARKSDK int  GetSoundPlaying       ( int iID );								// is sound playing?
-DARKSDK int  GetSoundLooping       ( int iID );								// is sound looping?
-DARKSDK int  GetSoundPaused        ( int iID );								// is sound paused?
-DARKSDK int  GetSoundPan           ( int iID );								// get pan
-DARKSDK int  GetSoundSpeed         ( int iID );								// get speed
-DARKSDK int  GetSoundVolume        ( int iID );								// get volume
+DARKSDK int  GetSoundExist         ( int iID );
+DARKSDK int  GetSoundType          ( int iID );
+DARKSDK int  GetSoundPlaying       ( int iID );
+DARKSDK int  GetSoundLooping       ( int iID );
+DARKSDK int  GetSoundPaused        ( int iID );
+DARKSDK int  GetSoundPan           ( int iID );
+DARKSDK int  GetSoundSpeed         ( int iID );
+DARKSDK int  GetSoundVolume        ( int iID );
 
 // get 3D properties commands
-DARKSDK DWORD  GetSoundPositionXEx     ( int iID );								// get x position
-DARKSDK DWORD  GetSoundPositionYEx     ( int iID );								// get y position
-DARKSDK DWORD  GetSoundPositionZEx     ( int iID );								// get z position
-DARKSDK DWORD  GetListenerPositionXEx  ( void );								// get listener x position
-DARKSDK DWORD  GetListenerPositionYEx  ( void );								// get listener y position
-DARKSDK DWORD  GetListenerPositionZEx  ( void );								// get listener z position
-DARKSDK DWORD  GetListenerAngleXEx     ( void );								// get listener x angle position
-DARKSDK DWORD  GetListenerAngleYEx     ( void );								// get listener y angle position
-DARKSDK DWORD  GetListenerAngleZEx     ( void );								// get listener z angle position
+DARKSDK DWORD  GetSoundPositionXEx     ( int iID );
+DARKSDK DWORD  GetSoundPositionYEx     ( int iID );
+DARKSDK DWORD  GetSoundPositionZEx     ( int iID );
+DARKSDK DWORD  GetListenerPositionXEx  ( void );
+DARKSDK DWORD  GetListenerPositionYEx  ( void );
+DARKSDK DWORD  GetListenerPositionZEx  ( void );
+DARKSDK DWORD  GetListenerAngleXEx     ( void );
+DARKSDK DWORD  GetListenerAngleYEx     ( void );
+DARKSDK DWORD  GetListenerAngleZEx     ( void );
 
 // SDK Functions
-
-DARKSDK float  GetSoundPositionX     ( int iID );								// get x position
-DARKSDK float  GetSoundPositionY     ( int iID );								// get y position
-DARKSDK float  GetSoundPositionZ     ( int iID );								// get z position
-//DARKSDK float  GetListenerPositionX  ( int iID );								// get listener x position
-//DARKSDK float  GetListenerPositionY  ( int iID );								// get listener y position
-//DARKSDK float  GetListenerPositionZ  ( int iID );								// get listener z position
-//DARKSDK float  GetListenerAngleX     ( int iID );								// get listener x angle position
-//DARKSDK float  GetListenerAngleY     ( int iID );								// get listener y angle position
-//DARKSDK float  GetListenerAngleZ     ( int iID );								// get listener z angle position
+DARKSDK float  GetSoundPositionX     ( int iID );
+DARKSDK float  GetSoundPositionY     ( int iID );
+DARKSDK float  GetSoundPositionZ     ( int iID );
 
 DARKSDK void GetSoundData( int iID, DWORD* dwBitsPerSecond, DWORD* Frequency, DWORD* Duration, LPSTR* pData, DWORD* dwDataSize, bool bLockData, WAVEFORMATEX* wfx );
 DARKSDK void SetSoundData( int iID, DWORD dwBitsPerSecond, DWORD Frequency, DWORD Duration, LPSTR pData, DWORD dwDataSize, WAVEFORMATEX wfx );
-DARKSDK LPDIRECTSOUND8 GetSoundInterface ( void );
-DARKSDK IDirectSound3DBuffer8* GetSoundBuffer ( int iID );
+DARKSDK IDirectSound8* GetSoundInterface ( void );
+DARKSDK IDirectSound3DBuffer* GetSoundBuffer ( int iID );
 
 #ifdef DARKSDK_COMPILE
 		void dbLoadSound				( LPSTR szFilename, int iID );
@@ -196,9 +186,8 @@ DARKSDK IDirectSound3DBuffer8* GetSoundBuffer ( int iID );
 
 		void   dbGetSoundData			( int iID, DWORD* dwBitsPerSecond, DWORD* Frequency, DWORD* Duration, LPSTR* pData, DWORD* dwDataSize, bool bLockData, WAVEFORMATEX* wfx );
 		void   dbSetSoundData			( int iID, DWORD dwBitsPerSecond, DWORD Frequency, DWORD Duration, LPSTR pData, DWORD dwDataSize, WAVEFORMATEX wfx );
+#else
+		DARKSDK void dbSetSoundVolumeEx	( int iID, int iDecibels );
 #endif
 
-
-
-#endif _CMATRIX_H_
-
+#endif // _CSOUND_H_

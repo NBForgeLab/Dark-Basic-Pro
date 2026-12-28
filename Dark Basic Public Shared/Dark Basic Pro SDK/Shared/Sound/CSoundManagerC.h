@@ -1,30 +1,40 @@
 #ifndef _CSOUNDMANAGER_H_
 #define _CSOUNDMANAGER_H_
 
-#include ".\..\data\cdatac.h"
 #include "CSoundDataC.h"
 
-//#define DARKSDK __declspec ( dllexport )
+#include <functional>
+#include <memory>
+#include <unordered_map>
 
-class CSDKSoundManager : private CData
-{
-	private:
-		CData	m_List;	
+class CSDKSoundManager {
+private:
+    std::unordered_map<int, std::unique_ptr<sSoundData>> m_Sounds;
 
-	public:
-		CSDKSoundManager  ( );			// constructor
-		~CSDKSoundManager ( );			// destructor
+public:
+    using ReleaseVoiceFn = std::function<void(sSoundData&)>;
 
-		bool Add    ( sSoundData* pData, int iID );
-		bool Delete ( int iID );
+    CSDKSoundManager() = default;
+    ~CSDKSoundManager() = default;
 
-		sSoundData* GetData ( int iID );
+    CSDKSoundManager(const CSDKSoundManager&) = delete;
+    CSDKSoundManager& operator=(const CSDKSoundManager&) = delete;
 
-		void Update ( void );
+    sSoundData* Create(int iID);
+    bool Delete(int iID, const ReleaseVoiceFn& releaseVoice = nullptr);
+    sSoundData* GetData(int iID);
 
-		void ShutDown ( void );
+    void Update();
+    void ShutDown(const ReleaseVoiceFn& releaseVoice = nullptr);
 
-		link* GetList() { return m_List.m_start; }
+    template <typename Fn>
+    void ForEach(Fn&& fn) {
+        for (auto& kv : m_Sounds) {
+            if (kv.second) {
+                fn(kv.first, *kv.second);
+            }
+        }
+    }
 };
 
-#endif _CSOUNDMANAGER_H_
+#endif // _CSOUNDMANAGER_H_

@@ -1,99 +1,41 @@
-// include definition
-#include "csoundmanagerc.h"
+#include "CSoundManagerC.h"
 
-#define SAFE_RELEASE( p )      { if ( p ) { ( p )->Release ( ); ( p ) = NULL; } }
-#define SAFE_DELETE( p )       { if ( p ) { delete ( p );       ( p ) = NULL; } }
+#include <utility>
 
-CSDKSoundManager::CSDKSoundManager ( )
-{
-	
+sSoundData* CSDKSoundManager::Create(int iID) {
+    auto entry = std::make_unique<sSoundData>();
+    sSoundData* raw = entry.get();
+    m_Sounds[iID] = std::move(entry);
+    return raw;
 }
 
-CSDKSoundManager::~CSDKSoundManager ( )
-{
+bool CSDKSoundManager::Delete(int iID, const ReleaseVoiceFn& releaseVoice) {
+    auto it = m_Sounds.find(iID);
+    if (it == m_Sounds.end()) {
+        return false;
+    }
+    if (releaseVoice && it->second) {
+        releaseVoice(*it->second);
+    }
+    m_Sounds.erase(it);
+    return true;
 }
 
-bool CSDKSoundManager::Add ( sSoundData* pData, int iID )
-{
-	// check if an object already exists //
-	// with the same id, if it does then //
-	// delete it                         //
-	///////////////////////////////////////
-	sSoundData* ptr = NULL;
-	ptr = ( sSoundData* ) m_List.Get ( iID );
-			
-	if ( ptr != NULL )
-		m_List.Delete ( iID );
-	///////////////////////////////////////
-
-	///////////////////////////////////////
-	// create a new object and insert in //
-	// the list                          //
-	///////////////////////////////////////
-	sSoundData* test;
-	test = new sSoundData;
-
-	memset ( test,     0, sizeof ( test       ) );
-	memcpy ( test, pData, sizeof ( sSoundData ) );
-
-	m_List.Add ( iID, ( VOID* ) test, 0, 1 );
-	///////////////////////////////////////
-
-
-	return true;
+sSoundData* CSDKSoundManager::GetData(int iID) {
+    auto it = m_Sounds.find(iID);
+    return (it != m_Sounds.end()) ? it->second.get() : nullptr;
 }
 
-bool CSDKSoundManager::Delete ( int iID )
-{
-	sSoundData* ptr = NULL;
-	ptr = this->GetData ( iID );
-
-	if(ptr)
-	{
-		SAFE_DELETE ( ptr->pSound );
-		SAFE_RELEASE ( ptr->pDSBuffer3D );
-		delete ptr;
-	}
-
-	m_List.Delete ( iID );
-
-	return true;
+void CSDKSoundManager::ShutDown(const ReleaseVoiceFn& releaseVoice) {
+    if (releaseVoice) {
+        for (auto& kv : m_Sounds) {
+            if (kv.second) {
+                releaseVoice(*kv.second);
+            }
+        }
+    }
+    m_Sounds.clear();
 }
 
-sSoundData* CSDKSoundManager::GetData ( int iID )
-{		
-	return ( sSoundData* ) m_List.Get ( iID );
-}
-
-void CSDKSoundManager::ShutDown ( void )
-{
-	link* check = m_List.m_start;
-
-	for ( int temp = 0; temp < m_List.m_count; temp++ )
-	{
-		sSoundData* ptr = NULL;
-		ptr = this->GetData ( check->id );
-		if ( ptr == NULL ) continue;
-
-		SAFE_DELETE ( ptr->pSound );
-		SAFE_RELEASE ( ptr->pDSBuffer3D );
-
-		delete ptr;
-
-		check = check->next;
-	}
-}
-
-void CSDKSoundManager::Update ( void )
-{
-	link* check = m_List.m_start;
-
-	for ( int temp = 0; temp < m_List.m_count; temp++ )
-	{
-		sSoundData* ptr = NULL;
-		ptr = this->GetData ( check->id );
-		if ( ptr == NULL ) continue;
-		
-		check = check->next;
-	}
+void CSDKSoundManager::Update() {
 }

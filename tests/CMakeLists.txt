@@ -112,6 +112,7 @@ add_executable(dbp_tests
     test_plugin_abi.cpp
     test_plugin_thunk.cpp
     test_plugin_host.cpp
+    test_sound_xaudio2.cpp
 
     # --- Codegen verification suite (compiler + assembly generator) ---------
     # Shared in-process driver that runs the real emission pipeline without

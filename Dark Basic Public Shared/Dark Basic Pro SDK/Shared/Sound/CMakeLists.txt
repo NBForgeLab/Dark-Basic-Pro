@@ -5,14 +5,12 @@ set(SOUND_SOURCES
     CSoundC.cpp
     SoundDescriptor.cpp
     CSoundManagerC.cpp
-    OggVorbis.cpp
+    WaveLoader.cpp
+    XAudio2Backend.cpp
     OggVorbisEncoderAudio.cpp
     OggVorbisEncoderEncode.cpp
     OggVorbisEncoderMain.cpp
     OggVorbisEncoderPlatform.cpp
-    dsutil.cpp
-    dxutil.cpp
-    "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Data/CDataC.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core/globstruct.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error/CError.cpp"
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/DarkSDK/Sound/Sound.rc"
@@ -30,6 +28,7 @@ set_target_properties(dbp_plugin_sound PROPERTIES
 target_compile_definitions(dbp_plugin_sound PRIVATE
     WIN32
     _WINDOWS
+    NOMINMAX
     DIRECTINPUT_VERSION=0x0800
     _MBCS
     _CRT_SECURE_NO_WARNINGS
@@ -42,7 +41,6 @@ target_include_directories(dbp_plugin_sound PUBLIC
     ${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared
     ${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Core
     ${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Error
-    ${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Data
     ${DXSDK_INCLUDE_DIR}
 )
 
@@ -50,19 +48,19 @@ target_link_directories(dbp_plugin_sound PRIVATE
     "${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Sound/vorbis/lib"
     "${CMAKE_SOURCE_DIR}/SDK/OGG/lib64/Release"
 )
-if(DXSDK_LIBRARY_DIR)
-    target_link_directories(dbp_plugin_sound PRIVATE ${DXSDK_LIBRARY_DIR})
-endif()
 
 target_link_libraries(dbp_plugin_sound PRIVATE
     ogg_static
     vorbis_static
     vorbisfile_static
-    dsound
-    dxguid
+    xaudio2
+    ole32
     winmm
     msacm32
     user32
     gdi32
     advapi32
 )
+
+# Deploy into the FPSC checkout after every build (see cmake/DBPDeploy.cmake).
+dbp_deploy_target(dbp_plugin_sound)
