@@ -13,10 +13,15 @@ struct MemoryPEAddressInfo {
 
 class MemoryPE {
 public:
-    static HMODULE LoadFromVFS(std::string_view filename);
-    static HMODULE LoadFromMemory(const char* data, size_t size, std::string_view name = "");
-    static bool IsMemoryModule(HMODULE hModule);
-    static FARPROC GetProcAddress(HMODULE hModule, LPCSTR lpProcName);
+    [[nodiscard]] static HMODULE LoadFromVFS(std::string_view filename);
+    [[nodiscard]] static HMODULE LoadFromMemory(
+        const char* data,
+        size_t size,
+        std::string_view name = "");
+    [[nodiscard]] static bool IsMemoryModule(HMODULE hModule);
+    [[nodiscard]] static FARPROC GetProcAddress(
+        HMODULE hModule,
+        LPCSTR lpProcName);
     [[nodiscard]] static std::optional<MemoryPEAddressInfo> InspectAddress(
         const void* address);
     static void UnloadModule(HMODULE hModule);

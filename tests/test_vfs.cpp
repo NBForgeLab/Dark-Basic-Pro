@@ -2,15 +2,25 @@
 #include "VFSHooks.h"
 #include "MemoryPE.h"
 #include <windows.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
+#include <latch>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -289,4 +299,661 @@ TEST(MemoryPETest, LoadModuleAndResolveExports) {
 
     VFSHooks::Shutdown();
     VFSRegistry::Clear();
+}
+
+namespace {
+
+using SyntheticDllMainFn = BOOL(WINAPI*)(HINSTANCE, DWORD, std::uint64_t);
+
+struct SyntheticEvent {
+    std::uint64_t tag = 0;
+    DWORD reason = 0;
+    HMODULE module = nullptr;
+};
+
+struct SyntheticState {
+    std::mutex mutex;
+    std::vector<SyntheticEvent> events;
+    std::function<BOOL(HINSTANCE, DWORD, std::uint64_t)> onDllMain;
+
+    void Reset() {
+        std::lock_guard lock(mutex);
+        events.clear();
+        onDllMain = nullptr;
+    }
+
+    std::size_t Count(const std::uint64_t tag, const DWORD reason) {
+        std::lock_guard lock(mutex);
+        return static_cast<std::size_t>(std::count_if(
+            events.begin(),
+            events.end(),
+            [tag, reason](const SyntheticEvent& event) {
+                return event.tag == tag && event.reason == reason;
+            }));
+    }
+
+    std::optional<std::size_t> FirstIndex(
+        const std::uint64_t tag,
+        const DWORD reason) {
+        std::lock_guard lock(mutex);
+        for (std::size_t i = 0; i < events.size(); ++i) {
+            if (events[i].tag == tag && events[i].reason == reason) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    }
+};
+
+SyntheticState g_syntheticState;
+
+BOOL WINAPI SyntheticDllMainTrampoline(
+    const HINSTANCE module,
+    const DWORD reason,
+    const std::uint64_t tag) {
+    std::function<BOOL(HINSTANCE, DWORD, std::uint64_t)> callback;
+    {
+        std::lock_guard lock(g_syntheticState.mutex);
+        g_syntheticState.events.push_back({tag, reason, module});
+        callback = g_syntheticState.onDllMain;
+    }
+    if (callback) {
+        return callback(module, reason, tag);
+    }
+    return TRUE;
+}
+
+struct SyntheticImportSpec {
+    std::string dllName;
+    std::vector<std::string> functions;
+};
+
+std::vector<std::uint8_t> BuildSyntheticPe64Dll(
+    const std::uint64_t tag,
+    const std::uint32_t pingValue,
+    const std::vector<SyntheticImportSpec>& imports = {}) {
+    constexpr DWORD kFileAlign = 0x200;
+    constexpr DWORD kTextRva = 0x1000;
+    constexpr DWORD kRdataRva = 0x2000;
+    constexpr DWORD kDataRva = 0x3000;
+    constexpr DWORD kSectionSize = 0x1000;
+    constexpr DWORD kImageSize = 0x4000;
+    constexpr DWORD kTextRaw = 0x200;
+    constexpr DWORD kRdataRaw = 0x1200;
+    constexpr DWORD kDataRaw = 0x2200;
+    constexpr DWORD kFileSize = 0x3200;
+
+    std::vector<std::uint8_t> image(kFileSize, 0);
+    auto writeAt = [&image](const std::size_t offset, const auto& value) {
+        if (offset + sizeof(value) > image.size()) {
+            throw std::out_of_range("Synthetic PE writeAt out of bounds");
+        }
+        std::memcpy(image.data() + offset, &value, sizeof(value));
+    };
+    auto writeBytes = [&image](
+                          const std::size_t offset,
+                          const void* src,
+                          const std::size_t count) {
+        if (offset + count > image.size()) {
+            throw std::out_of_range("Synthetic PE writeBytes out of bounds");
+        }
+        std::memcpy(image.data() + offset, src, count);
+    };
+
+    // DOS header
+    IMAGE_DOS_HEADER dos{};
+    dos.e_magic = IMAGE_DOS_SIGNATURE;
+    dos.e_lfanew = 0x40;
+    writeAt(0, dos);
+
+    // NT64 headers
+    IMAGE_NT_HEADERS64 nt{};
+    nt.Signature = IMAGE_NT_SIGNATURE;
+    nt.FileHeader.Machine = IMAGE_FILE_MACHINE_AMD64;
+    nt.FileHeader.NumberOfSections = 3;
+    nt.FileHeader.SizeOfOptionalHeader = sizeof(IMAGE_OPTIONAL_HEADER64);
+    nt.FileHeader.Characteristics =
+        IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_DLL;
+    nt.OptionalHeader.Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+    nt.OptionalHeader.AddressOfEntryPoint = kTextRva;
+    nt.OptionalHeader.BaseOfCode = kTextRva;
+    nt.OptionalHeader.ImageBase = 0x180000000ULL;
+    nt.OptionalHeader.SectionAlignment = 0x1000;
+    nt.OptionalHeader.FileAlignment = kFileAlign;
+    nt.OptionalHeader.SizeOfImage = kImageSize;
+    nt.OptionalHeader.SizeOfHeaders = kFileAlign;
+    nt.OptionalHeader.Subsystem = IMAGE_SUBSYSTEM_WINDOWS_GUI;
+    nt.OptionalHeader.NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
+
+    // Export directory placed at start of .rdata
+    const DWORD exportRva = kRdataRva;
+    constexpr DWORD kExportNameOffset = 0x60;
+    constexpr DWORD kExportFuncsOffset = 0x40;
+    constexpr DWORD kExportNamesOffset = 0x44;
+    constexpr DWORD kExportOrdinalsOffset = 0x48;
+    constexpr DWORD kDllNameOffset = 0x50;
+    constexpr DWORD kPingRva = kTextRva + 0x40;
+
+    IMAGE_EXPORT_DIRECTORY exp{};
+    exp.Name = kRdataRva + kDllNameOffset;
+    exp.Base = 1;
+    exp.NumberOfFunctions = 1;
+    exp.NumberOfNames = 1;
+    exp.AddressOfFunctions = kRdataRva + kExportFuncsOffset;
+    exp.AddressOfNames = kRdataRva + kExportNamesOffset;
+    exp.AddressOfNameOrdinals = kRdataRva + kExportOrdinalsOffset;
+    writeAt(kRdataRaw, exp);
+    writeAt(kRdataRaw + kExportFuncsOffset, kPingRva);
+    const DWORD pingNameRva = kRdataRva + kExportNameOffset;
+    writeAt(kRdataRaw + kExportNamesOffset, pingNameRva);
+    const WORD pingOrdinal = 0;
+    writeAt(kRdataRaw + kExportOrdinalsOffset, pingOrdinal);
+    const char modName[] = "synth.dll";
+    writeBytes(kRdataRaw + kDllNameOffset, modName, sizeof(modName));
+    const char pingName[] = "Ping";
+    writeBytes(kRdataRaw + kExportNameOffset, pingName, sizeof(pingName));
+
+    nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress =
+        exportRva;
+    nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].Size =
+        sizeof(IMAGE_EXPORT_DIRECTORY);
+
+    // Import descriptors in .rdata, IAT thunks in .data
+    if (!imports.empty()) {
+        const DWORD descTableOffset = 0x100;
+        const DWORD descTableSize =
+            static_cast<DWORD>((imports.size() + 1) * sizeof(IMAGE_IMPORT_DESCRIPTOR));
+        DWORD rdataCursor = descTableOffset + descTableSize;
+        DWORD iatCursor = 0;
+
+        for (std::size_t i = 0; i < imports.size(); ++i) {
+            const auto& spec = imports[i];
+            const DWORD dllNameOff = rdataCursor;
+            writeBytes(
+                kRdataRaw + dllNameOff,
+                spec.dllName.c_str(),
+                spec.dllName.size() + 1);
+            rdataCursor += static_cast<DWORD>((spec.dllName.size() + 2) & ~1U);
+
+            const DWORD oftOff = rdataCursor;
+            const DWORD thunkCount = static_cast<DWORD>(spec.functions.size() + 1);
+            rdataCursor += thunkCount * static_cast<DWORD>(sizeof(IMAGE_THUNK_DATA64));
+
+            const DWORD iatOff = iatCursor;
+            iatCursor += thunkCount * static_cast<DWORD>(sizeof(IMAGE_THUNK_DATA64));
+
+            for (std::size_t f = 0; f < spec.functions.size(); ++f) {
+                const DWORD ibnOff = rdataCursor;
+                const WORD hint = 0;
+                writeAt(kRdataRaw + ibnOff, hint);
+                writeBytes(
+                    kRdataRaw + ibnOff + sizeof(WORD),
+                    spec.functions[f].c_str(),
+                    spec.functions[f].size() + 1);
+                rdataCursor += static_cast<DWORD>(
+                    ((sizeof(WORD) + spec.functions[f].size() + 1) + 1) & ~1U);
+
+                IMAGE_THUNK_DATA64 thunk{};
+                thunk.u1.AddressOfData = kRdataRva + ibnOff;
+                writeAt(kRdataRaw + oftOff + f * sizeof(thunk), thunk);
+                writeAt(kDataRaw + iatOff + f * sizeof(thunk), thunk);
+            }
+
+            IMAGE_IMPORT_DESCRIPTOR desc{};
+            desc.OriginalFirstThunk = kRdataRva + oftOff;
+            desc.Name = kRdataRva + dllNameOff;
+            desc.FirstThunk = kDataRva + iatOff;
+            writeAt(
+                kRdataRaw + descTableOffset + i * sizeof(desc),
+                desc);
+        }
+
+        nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress =
+            kRdataRva + descTableOffset;
+        nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].Size =
+            descTableSize;
+    }
+
+    writeAt(0x40, nt);
+
+    // Sections: .text (RX), .rdata (R), .data (RW)
+    auto writeSection = [&](const std::size_t index,
+                            const char (&name)[9],
+                            const DWORD rva,
+                            const DWORD raw,
+                            const DWORD chars) {
+        IMAGE_SECTION_HEADER sec{};
+        std::memcpy(sec.Name, name, 8);
+        sec.Misc.VirtualSize = kSectionSize;
+        sec.VirtualAddress = rva;
+        sec.SizeOfRawData = kSectionSize;
+        sec.PointerToRawData = raw;
+        sec.Characteristics = chars;
+        writeAt(
+            0x40 + sizeof(IMAGE_NT_HEADERS64) + index * sizeof(IMAGE_SECTION_HEADER),
+            sec);
+    };
+    writeSection(0, ".text\0\0\0", kTextRva, kTextRaw,
+        IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ);
+    writeSection(1, ".rdata\0\0", kRdataRva, kRdataRaw,
+        IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ);
+    writeSection(2, ".data\0\0\0", kDataRva, kDataRaw,
+        IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE);
+
+    // .text[0]: mov r8, tag; mov rax, SyntheticDllMainTrampoline; jmp rax
+    std::uint8_t entryCode[22]{};
+    entryCode[0] = 0x49;
+    entryCode[1] = 0xB8;
+    std::memcpy(entryCode + 2, &tag, sizeof(tag));
+    const auto trampolineAddr =
+        reinterpret_cast<std::uint64_t>(&SyntheticDllMainTrampoline);
+    entryCode[10] = 0x48;
+    entryCode[11] = 0xB8;
+    std::memcpy(entryCode + 12, &trampolineAddr, sizeof(trampolineAddr));
+    entryCode[20] = 0xFF;
+    entryCode[21] = 0xE0;
+    writeBytes(kTextRaw, entryCode, sizeof(entryCode));
+
+    // .text[0x40]: mov eax, pingValue; ret
+    std::uint8_t pingCode[6]{};
+    pingCode[0] = 0xB8;
+    std::memcpy(pingCode + 1, &pingValue, sizeof(pingValue));
+    pingCode[5] = 0xC3;
+    writeBytes(kTextRaw + 0x40, pingCode, sizeof(pingCode));
+
+    return image;
+}
+
+std::vector<std::uint8_t> ReadFileBytes(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) {
+        return {};
+    }
+    return std::vector<std::uint8_t>(
+        (std::istreambuf_iterator<char>(in)),
+        std::istreambuf_iterator<char>());
+}
+
+FARPROC ReadResolvedIatEntry(
+    const HMODULE module,
+    const std::string_view importDllName,
+    const std::string_view functionName) {
+    const auto* base = reinterpret_cast<const BYTE*>(module);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    const auto& importDir =
+        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (importDir.Size == 0 || importDir.VirtualAddress == 0) {
+        return nullptr;
+    }
+    const auto* desc = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(
+        base + importDir.VirtualAddress);
+    for (; desc->Name != 0; ++desc) {
+        const char* name = reinterpret_cast<const char*>(base + desc->Name);
+        if (_stricmp(name, std::string(importDllName).c_str()) != 0) {
+            continue;
+        }
+        const auto* origThunk = reinterpret_cast<const IMAGE_THUNK_DATA64*>(
+            base + (desc->OriginalFirstThunk ? desc->OriginalFirstThunk : desc->FirstThunk));
+        const auto* thunk = reinterpret_cast<const IMAGE_THUNK_DATA64*>(
+            base + desc->FirstThunk);
+        for (; origThunk->u1.AddressOfData != 0; ++origThunk, ++thunk) {
+            if (IMAGE_SNAP_BY_ORDINAL64(origThunk->u1.Ordinal)) {
+                continue;
+            }
+            const auto* ibn = reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(
+                base + origThunk->u1.AddressOfData);
+            if (std::strcmp(reinterpret_cast<const char*>(ibn->Name),
+                            std::string(functionName).c_str()) == 0) {
+                return reinterpret_cast<FARPROC>(thunk->u1.Function);
+            }
+        }
+    }
+    return nullptr;
+}
+
+class MemoryPETestEnv {
+public:
+    MemoryPETestEnv() {
+        g_syntheticState.Reset();
+        MemoryPE::FreeAll();
+        VFSRegistry::Clear();
+        EXPECT_TRUE(VFSHooks::Initialize());
+    }
+    ~MemoryPETestEnv() {
+        g_syntheticState.Reset();
+        MemoryPE::FreeAll();
+        VFSHooks::Shutdown();
+        VFSRegistry::Clear();
+    }
+};
+
+} // namespace
+
+TEST(MemoryPETest, RepeatedLoadFromVFSDeduplicatesAcrossCaseAndPath) {
+    MemoryPETestEnv env;
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "plugins/Foo.dll",
+        BuildSyntheticPe64Dll(101, 0x101)));
+
+    const HMODULE h1 = MemoryPE::LoadFromVFS("plugins\\Foo.dll");
+    const HMODULE h2 = MemoryPE::LoadFromVFS("plugins/foo.dll");
+    const HMODULE h3 = MemoryPE::LoadFromVFS("foo.dll");
+    const HMODULE h4 = MemoryPE::LoadFromVFS("FOO.DLL");
+
+    ASSERT_NE(h1, nullptr);
+    EXPECT_EQ(h2, h1);
+    EXPECT_EQ(h3, h1);
+    EXPECT_EQ(h4, h1);
+    EXPECT_EQ(g_syntheticState.Count(101, DLL_PROCESS_ATTACH), 1U);
+
+    MemoryPE::UnloadModule(h1);
+    MemoryPE::UnloadModule(h2);
+    MemoryPE::UnloadModule(h3);
+    EXPECT_TRUE(MemoryPE::IsMemoryModule(h1));
+    EXPECT_EQ(g_syntheticState.Count(101, DLL_PROCESS_DETACH), 0U);
+
+    MemoryPE::UnloadModule(h4);
+    EXPECT_FALSE(MemoryPE::IsMemoryModule(h1));
+    EXPECT_EQ(g_syntheticState.Count(101, DLL_PROCESS_DETACH), 1U);
+}
+
+TEST(MemoryPETest, LoadFromMemoryDeduplicatesByNormalizedNameAndKeepsEmptyAnonymous) {
+    MemoryPETestEnv env;
+    const auto bytes = BuildSyntheticPe64Dll(102, 0x102);
+    ASSERT_TRUE(VFSRegistry::RegisterOwned("memmod.dll", bytes));
+
+    const HMODULE h1 = MemoryPE::LoadFromMemory(
+        reinterpret_cast<const char*>(bytes.data()),
+        bytes.size(),
+        "plugins\\MemMod.dll");
+    const HMODULE h2 = MemoryPE::LoadFromMemory(
+        reinterpret_cast<const char*>(bytes.data()),
+        bytes.size(),
+        "MEMMOD.DLL");
+    const HMODULE h3 = MemoryPE::LoadFromVFS("memmod.dll");
+
+    ASSERT_NE(h1, nullptr);
+    EXPECT_EQ(h2, h1);
+    EXPECT_EQ(h3, h1);
+    EXPECT_EQ(g_syntheticState.Count(102, DLL_PROCESS_ATTACH), 1U);
+
+    const auto anonBytes = BuildSyntheticPe64Dll(103, 0x103);
+    const HMODULE a1 = MemoryPE::LoadFromMemory(
+        reinterpret_cast<const char*>(anonBytes.data()),
+        anonBytes.size());
+    const HMODULE a2 = MemoryPE::LoadFromMemory(
+        reinterpret_cast<const char*>(anonBytes.data()),
+        anonBytes.size());
+    ASSERT_NE(a1, nullptr);
+    ASSERT_NE(a2, nullptr);
+    EXPECT_NE(a1, a2);
+    EXPECT_EQ(g_syntheticState.Count(103, DLL_PROCESS_ATTACH), 2U);
+
+    MemoryPE::UnloadModule(h1);
+    MemoryPE::UnloadModule(h2);
+    EXPECT_TRUE(MemoryPE::IsMemoryModule(h1));
+    MemoryPE::UnloadModule(h3);
+    EXPECT_FALSE(MemoryPE::IsMemoryModule(h1));
+}
+
+TEST(MemoryPETest, RealLightMapperReusesLoadedBasic3DModule) {
+    MemoryPETestEnv env;
+    const auto pluginsDir =
+        std::filesystem::path(DBP_TEST_SOURCE_ROOT) / "Install/Compiler/plugins";
+    const auto basic3dBytes = ReadFileBytes(pluginsDir / "DBProBasic3DDebug.dll");
+    const auto lightMapperBytes = ReadFileBytes(pluginsDir / "LightMapper.dll");
+    ASSERT_FALSE(basic3dBytes.empty()) << "Missing DBProBasic3DDebug.dll";
+    ASSERT_FALSE(lightMapperBytes.empty()) << "Missing LightMapper.dll";
+
+    ASSERT_TRUE(VFSRegistry::RegisterOwned("DBProBasic3DDebug.dll", basic3dBytes));
+    ASSERT_TRUE(VFSRegistry::RegisterOwned("LightMapper.dll", lightMapperBytes));
+
+    const HMODULE hBasic3d = MemoryPE::LoadFromVFS("DBProBasic3DDebug.dll");
+    ASSERT_NE(hBasic3d, nullptr);
+    const HMODULE hLightMapper = MemoryPE::LoadFromVFS("LightMapper.dll");
+    ASSERT_NE(hLightMapper, nullptr);
+
+    const FARPROC expectedExport =
+        MemoryPE::GetProcAddress(hBasic3d, "?ObjectExist@@YAHH@Z");
+    ASSERT_NE(expectedExport, nullptr);
+    const FARPROC resolvedIat =
+        ReadResolvedIatEntry(hLightMapper, "DBProBasic3DDebug.dll", "?ObjectExist@@YAHH@Z");
+    EXPECT_EQ(resolvedIat, expectedExport)
+        << "LightMapper.dll bound to a duplicate copy of DBProBasic3DDebug.dll";
+
+    // Unloading Basic3D while LightMapper still depends on it must keep Basic3D alive.
+    MemoryPE::UnloadModule(hBasic3d);
+    EXPECT_TRUE(MemoryPE::IsMemoryModule(hBasic3d));
+    // Unloading LightMapper must now cascade-release Basic3D.
+    MemoryPE::UnloadModule(hLightMapper);
+    EXPECT_FALSE(MemoryPE::IsMemoryModule(hLightMapper));
+    EXPECT_FALSE(MemoryPE::IsMemoryModule(hBasic3d));
+}
+
+TEST(MemoryPETest, SharedTransitiveDependencyReusesSingleModuleAndRefcounts) {
+    MemoryPETestEnv env;
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "SharedB.dll",
+        BuildSyntheticPe64Dll(200, 0x200)));
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "AppA.dll",
+        BuildSyntheticPe64Dll(201, 0x201, {{"SHAREDB.DLL", {"Ping"}}})));
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "AppC.dll",
+        BuildSyntheticPe64Dll(202, 0x202, {{"sharedb.dll", {"Ping"}}})));
+
+    const HMODULE hA = MemoryPE::LoadFromVFS("AppA.dll");
+    const HMODULE hC = MemoryPE::LoadFromVFS("AppC.dll");
+    ASSERT_NE(hA, nullptr);
+    ASSERT_NE(hC, nullptr);
+
+    EXPECT_EQ(g_syntheticState.Count(200, DLL_PROCESS_ATTACH), 1U);
+    const FARPROC pingFromA = ReadResolvedIatEntry(hA, "SHAREDB.DLL", "Ping");
+    const FARPROC pingFromC = ReadResolvedIatEntry(hC, "sharedb.dll", "Ping");
+    ASSERT_NE(pingFromA, nullptr);
+    EXPECT_EQ(pingFromA, pingFromC);
+
+    const HMODULE hB = MemoryPE::LoadFromVFS("SharedB.dll");
+    ASSERT_NE(hB, nullptr);
+    EXPECT_EQ(g_syntheticState.Count(200, DLL_PROCESS_ATTACH), 1U);
+    EXPECT_EQ(MemoryPE::GetProcAddress(hB, "Ping"), pingFromA);
+
+    MemoryPE::UnloadModule(hB);
+    EXPECT_TRUE(MemoryPE::IsMemoryModule(hB));
+    MemoryPE::UnloadModule(hA);
+    EXPECT_FALSE(MemoryPE::IsMemoryModule(hA));
+    EXPECT_TRUE(MemoryPE::IsMemoryModule(hB));
+    EXPECT_EQ(g_syntheticState.Count(200, DLL_PROCESS_DETACH), 0U);
+
+    MemoryPE::UnloadModule(hC);
+    EXPECT_FALSE(MemoryPE::IsMemoryModule(hC));
+    EXPECT_FALSE(MemoryPE::IsMemoryModule(hB));
+    EXPECT_EQ(g_syntheticState.Count(200, DLL_PROCESS_DETACH), 1U);
+}
+
+TEST(MemoryPETest, PartialLoadFailureRollsBackDependenciesWithoutPoisoningCache) {
+    MemoryPETestEnv env;
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "DepB.dll",
+        BuildSyntheticPe64Dll(300, 0x300)));
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "FailA.dll",
+        BuildSyntheticPe64Dll(
+            301,
+            0x301,
+            {{"DepB.dll", {"Ping"}}, {"MissingC.dll", {"Ping"}}})));
+
+    EXPECT_EQ(MemoryPE::LoadFromVFS("FailA.dll"), nullptr);
+    EXPECT_EQ(g_syntheticState.Count(300, DLL_PROCESS_ATTACH), 1U);
+    EXPECT_EQ(g_syntheticState.Count(300, DLL_PROCESS_DETACH), 1U);
+    EXPECT_EQ(g_syntheticState.Count(301, DLL_PROCESS_ATTACH), 0U);
+
+    // Register MissingC.dll and confirm FailA.dll was not poisoned in the cache.
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "MissingC.dll",
+        BuildSyntheticPe64Dll(302, 0x302)));
+    const HMODULE hA = MemoryPE::LoadFromVFS("FailA.dll");
+    ASSERT_NE(hA, nullptr);
+    EXPECT_EQ(g_syntheticState.Count(300, DLL_PROCESS_ATTACH), 2U);
+    EXPECT_EQ(g_syntheticState.Count(302, DLL_PROCESS_ATTACH), 1U);
+    EXPECT_EQ(g_syntheticState.Count(301, DLL_PROCESS_ATTACH), 1U);
+
+    MemoryPE::UnloadModule(hA);
+    EXPECT_FALSE(MemoryPE::IsMemoryModule(hA));
+    EXPECT_EQ(g_syntheticState.Count(300, DLL_PROCESS_DETACH), 2U);
+    EXPECT_EQ(g_syntheticState.Count(302, DLL_PROCESS_DETACH), 1U);
+}
+
+TEST(MemoryPETest, FreeAllDetachesDependentsBeforeDependencies) {
+    MemoryPETestEnv env;
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "OrderB.dll",
+        BuildSyntheticPe64Dll(400, 0x400)));
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "OrderA.dll",
+        BuildSyntheticPe64Dll(401, 0x401, {{"OrderB.dll", {"Ping"}}})));
+
+    // Load dependent first so it transitively loads OrderB.dll.
+    const HMODULE hA = MemoryPE::LoadFromVFS("OrderA.dll");
+    ASSERT_NE(hA, nullptr);
+    MemoryPE::FreeAll();
+
+    const auto aDetach = g_syntheticState.FirstIndex(401, DLL_PROCESS_DETACH);
+    const auto bDetach = g_syntheticState.FirstIndex(400, DLL_PROCESS_DETACH);
+    ASSERT_TRUE(aDetach.has_value());
+    ASSERT_TRUE(bDetach.has_value());
+    EXPECT_LT(*aDetach, *bDetach)
+        << "OrderA.dll must detach before its dependency OrderB.dll";
+}
+
+TEST(MemoryPETest, CircularImportsDoNotRecurseDeadlockOrLeak) {
+    MemoryPETestEnv env;
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "CycleA.dll",
+        BuildSyntheticPe64Dll(500, 0x500, {{"CycleB.dll", {"Ping"}}})));
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "CycleB.dll",
+        BuildSyntheticPe64Dll(501, 0x501, {{"CycleA.dll", {"Ping"}}})));
+
+    const HMODULE hA = MemoryPE::LoadFromVFS("CycleA.dll");
+    ASSERT_NE(hA, nullptr);
+    EXPECT_EQ(g_syntheticState.Count(500, DLL_PROCESS_ATTACH), 1U);
+    EXPECT_EQ(g_syntheticState.Count(501, DLL_PROCESS_ATTACH), 1U);
+
+    const FARPROC pingA = MemoryPE::GetProcAddress(hA, "Ping");
+    const FARPROC pingBFromA = ReadResolvedIatEntry(hA, "CycleB.dll", "Ping");
+    ASSERT_NE(pingA, nullptr);
+    ASSERT_NE(pingBFromA, nullptr);
+
+    const HMODULE hB = MemoryPE::LoadFromVFS("CycleB.dll");
+    ASSERT_NE(hB, nullptr);
+    EXPECT_EQ(ReadResolvedIatEntry(hB, "CycleA.dll", "Ping"), pingA);
+    EXPECT_EQ(MemoryPE::GetProcAddress(hB, "Ping"), pingBFromA);
+
+    MemoryPE::UnloadModule(hB);
+    MemoryPE::UnloadModule(hA);
+    EXPECT_FALSE(MemoryPE::IsMemoryModule(hA));
+    EXPECT_FALSE(MemoryPE::IsMemoryModule(hB));
+    EXPECT_EQ(g_syntheticState.Count(500, DLL_PROCESS_DETACH), 1U);
+    EXPECT_EQ(g_syntheticState.Count(501, DLL_PROCESS_DETACH), 1U);
+}
+
+TEST(MemoryPETest, DllMainCanLoadOtherAndSameModuleWithoutDeadlock) {
+    MemoryPETestEnv env;
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "Child.dll",
+        BuildSyntheticPe64Dll(601, 0x601)));
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "Parent.dll",
+        BuildSyntheticPe64Dll(600, 0x600)));
+
+    HMODULE selfFromDllMain = nullptr;
+    HMODULE childFromDllMain = nullptr;
+    g_syntheticState.onDllMain = [&](const HINSTANCE module, const DWORD reason, const std::uint64_t tag) -> BOOL {
+        if (tag == 600 && reason == DLL_PROCESS_ATTACH) {
+            selfFromDllMain = Hook_LoadLibraryA("Parent.dll");
+            childFromDllMain = Hook_LoadLibraryA("Child.dll");
+            EXPECT_EQ(selfFromDllMain, module);
+        }
+        return TRUE;
+    };
+
+    const HMODULE hParent = MemoryPE::LoadFromVFS("Parent.dll");
+    ASSERT_NE(hParent, nullptr);
+    EXPECT_EQ(selfFromDllMain, hParent);
+    ASSERT_NE(childFromDllMain, nullptr);
+    EXPECT_TRUE(MemoryPE::IsMemoryModule(childFromDllMain));
+    EXPECT_EQ(g_syntheticState.Count(600, DLL_PROCESS_ATTACH), 1U);
+    EXPECT_EQ(g_syntheticState.Count(601, DLL_PROCESS_ATTACH), 1U);
+
+    MemoryPE::FreeAll();
+    const auto parentDetach = g_syntheticState.FirstIndex(600, DLL_PROCESS_DETACH);
+    const auto childDetach = g_syntheticState.FirstIndex(601, DLL_PROCESS_DETACH);
+    ASSERT_TRUE(parentDetach.has_value());
+    ASSERT_TRUE(childDetach.has_value());
+    EXPECT_LT(*parentDetach, *childDetach);
+}
+
+TEST(MemoryPETest, ConcurrentLoadsMapModuleOnceAndRefcountAllCallers) {
+    MemoryPETestEnv env;
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "Concurrent.dll",
+        BuildSyntheticPe64Dll(700, 0x700)));
+
+    std::atomic<bool> enteredDllMain{false};
+    g_syntheticState.onDllMain = [&](HINSTANCE, const DWORD reason, const std::uint64_t tag) -> BOOL {
+        if (tag == 700 && reason == DLL_PROCESS_ATTACH) {
+            enteredDllMain.store(true, std::memory_order_release);
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        return TRUE;
+    };
+
+    constexpr std::size_t kThreads = 8;
+    std::latch start(kThreads);
+    std::vector<std::future<HMODULE>> futures;
+    futures.reserve(kThreads);
+    for (std::size_t i = 0; i < kThreads; ++i) {
+        futures.push_back(std::async(std::launch::async, [&start] {
+            start.arrive_and_wait();
+            return MemoryPE::LoadFromVFS("Concurrent.dll");
+        }));
+    }
+
+    std::vector<HMODULE> handles;
+    for (auto& f : futures) {
+        handles.push_back(f.get());
+    }
+    ASSERT_NE(handles.front(), nullptr);
+    for (const HMODULE handle : handles) {
+        EXPECT_EQ(handle, handles.front());
+    }
+    EXPECT_EQ(g_syntheticState.Count(700, DLL_PROCESS_ATTACH), 1U);
+
+    for (std::size_t i = 0; i + 1 < handles.size(); ++i) {
+        MemoryPE::UnloadModule(handles[i]);
+        EXPECT_TRUE(MemoryPE::IsMemoryModule(handles.front()));
+    }
+    MemoryPE::UnloadModule(handles.back());
+    EXPECT_FALSE(MemoryPE::IsMemoryModule(handles.front()));
+    EXPECT_EQ(g_syntheticState.Count(700, DLL_PROCESS_DETACH), 1U);
+}
+
+TEST(MemoryPETest, UnicodeNfcAndCaseInsensitiveBasenameReuse) {
+    MemoryPETestEnv env;
+    ASSERT_TRUE(VFSRegistry::RegisterOwned(
+        "plugins/e\xCC\x81lite.dll",
+        BuildSyntheticPe64Dll(800, 0x800)));
+
+    const HMODULE h1 = MemoryPE::LoadFromVFS("plugins/e\xCC\x81lite.dll");
+    const HMODULE h2 = MemoryPE::LoadFromVFS("\xC3\x89LITE.DLL");
+    ASSERT_NE(h1, nullptr);
+    EXPECT_EQ(h2, h1);
+    EXPECT_EQ(g_syntheticState.Count(800, DLL_PROCESS_ATTACH), 1U);
+
+    MemoryPE::UnloadModule(h1);
+    EXPECT_TRUE(MemoryPE::IsMemoryModule(h1));
+    MemoryPE::UnloadModule(h2);
+    EXPECT_FALSE(MemoryPE::IsMemoryModule(h1));
 }
