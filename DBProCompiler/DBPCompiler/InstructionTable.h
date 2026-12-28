@@ -344,12 +344,11 @@ class CInstructionTable
 		// ("DBP1:<plugin>:<keyword>:<paramSig>:<retLetter>") — never a
 		// mangled export name. Duplicate overloads are skipped first-wins.
 		bool		LoadCommandsFromDescriptor(const char* pCategory, const char* pDLLName, const DbpPluginDescriptor* pDescriptor);
-		// Strangler-fig gate for the compile side (default OFF): when
+		// Strangler-fig gate for the compile side (default ON): when
 		// enabled, LoadCommandsFromDLL probes the DLL for a v1 descriptor
 		// first and registers canonical tokens for the thunk-compatible
 		// subset; the legacy table still serves every other spelling.
-		// Default OFF keeps every golden byte-identical until the flip is
-		// deliberately approved.
+		// Callers can opt back out via SetTryV1DescriptorsFirst(false).
 		void		SetTryV1DescriptorsFirst(bool enable) { m_tryV1First = enable; }
 		bool		IsTryV1DescriptorsFirst() const { return m_tryV1First; }
 		bool		TryLoadCommandsFromDescriptor(const char* pCategory, const char* pFilename);
@@ -390,8 +389,8 @@ class CInstructionTable
 #endif
 
 		// Strangler-fig gate: probe v1 descriptors before the legacy
-		// string table. Default OFF (see SetTryV1DescriptorsFirst).
-		bool						m_tryV1First = false;
+		// string table. Default ON (see SetTryV1DescriptorsFirst).
+		bool						m_tryV1First = true;
 
 		// Internal Instruction Value Database
 		DWORD						m_InternalInstructions[IT_INTERNAL_MAXCOUNT];

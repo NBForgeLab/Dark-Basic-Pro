@@ -299,8 +299,32 @@ const char* DecoratedOf(const CInstructionTableEntry* entry) {
 // mirrors exactly one production LoadCommandsFromDLL call. Default OFF
 // keeps every golden byte-identical; gate ON overlays canonical tokens
 // for the thunk-compatible subset while legacy still serves the rest.
-TEST_F(InstructionTableTest, V1GateDefaultsOffAndLegacyPathServesMigratedDll) {
+TEST_F(InstructionTableTest, V1GateDefaultsOnAndServesMigratedDllWithLegacyFallback) {
     CInstructionTable table;
+    EXPECT_TRUE(table.IsTryV1DescriptorsFirst());
+
+    const std::string fileDll = TestPluginsDirFile("DBProFileDebug.dll");
+    ASSERT_TRUE(std::filesystem::exists(fileDll)) << fileDll;
+    char fileCategory[] = "file";
+    std::vector<char> filePath = NulTerminated(fileDll);
+    ASSERT_TRUE(table.LoadCommandsFromDLL(fileCategory, filePath.data()));
+    EXPECT_STREQ(DecoratedOf(table.FindLastFriendOfName("CLOSE FILE")),
+                 "DBP1:File:CLOSE FILE:L:V");
+    EXPECT_STREQ(DecoratedOf(table.FindLastFriendOfName("READ BYTE")),
+                 "?ReadByte@@YAHH@Z");
+
+    const std::string setupDll = TestPluginsDirFile("DBProSetupDebug.dll");
+    ASSERT_TRUE(std::filesystem::exists(setupDll)) << setupDll;
+    char displayCategory[] = "display";
+    std::vector<char> setupPath = NulTerminated(setupDll);
+    ASSERT_TRUE(table.LoadCommandsFromDLL(displayCategory, setupPath.data()));
+    EXPECT_STREQ(DecoratedOf(table.FindReservedFunction("SET DISPLAY MODE")),
+                 "?SetDisplayModeEx@@YAXHHH@Z");
+}
+
+TEST_F(InstructionTableTest, ExplicitV1GateOffServesLegacyPathForMigratedDll) {
+    CInstructionTable table;
+    table.SetTryV1DescriptorsFirst(false);
     EXPECT_FALSE(table.IsTryV1DescriptorsFirst());
 
     const std::string dll = TestPluginsDirFile("DBProFileDebug.dll");

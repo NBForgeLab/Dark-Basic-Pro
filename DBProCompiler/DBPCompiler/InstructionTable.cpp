@@ -1439,7 +1439,7 @@ bool CInstructionTable::LoadCommandsFromDLL(LPCSTR pCategory, LPCSTR pFilename)
 	}
 #endif
 
-	// Opt-in v1 overlay (default OFF): a migrated DLL first contributes
+	// v1 overlay (default ON): a migrated DLL first contributes
 	// canonical DBP1 tokens for its thunk-compatible commands, then the
 	// legacy table below still runs and fills every remaining spelling
 	// (incompatible commands keep working; duplicate registrations are
