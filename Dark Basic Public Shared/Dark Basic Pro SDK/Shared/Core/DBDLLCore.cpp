@@ -387,7 +387,7 @@ struct ScopedFileHandle
 	bool IsValid() const noexcept { return handle != INVALID_HANDLE_VALUE && handle != nullptr; }
 };
 
-// Touch System works under XP and Win7 now
+// Register touch window once on first activation.
 bool bDetectAndActivateWindows7TouchSystem = false;
 
 // Global Core Vars
@@ -842,59 +842,6 @@ DARKSDK void ExternalDisplayUpdate(void)
 extern int g_iDarkGameSDKQuit;
 #endif
 
-/* Proved incompatible with Windows XP (user.dll)
-LRESULT DecodeGesture(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
-{
-	// U76 - added but not used (yet)
-	GESTUREINFO gi;  
-	ZeroMemory(&gi, sizeof(GESTUREINFO));
-	gi.cbSize = sizeof(GESTUREINFO);
-	BOOL bResult  = GetGestureInfo((HGESTUREINFO)lParam, &gi);
-	BOOL bHandled = FALSE;
-	if ( bResult )
-	{
-		// now interpret the gesture
-		switch (gi.dwID)
-		{
-		   case GID_ZOOM:
-			   // Code for zooming goes here     
-			   break;
-		   case GID_PAN:
-			   // Code for panning goes here
-			   break;
-		   case GID_ROTATE:
-			   // Code for rotation goes here
-			   break;
-		   case GID_TWOFINGERTAP:
-			   // Code for two-finger tap goes here
-			   break;
-		   case GID_PRESSANDTAP:
-			   // Code for tap goes here
-			   break;
-		   default:
-			   // A gesture was not recognized
-			   break;
-		}
-	}
-	else
-	{
-		DWORD dwErr = GetLastError();
-		if (dwErr > 0)
-		{
-			//MessageBoxW(hWnd, L"Error!", L"Could not retrieve a GESTUREINFO structure.", MB_OK);
-		}
-	}
-	if ( bHandled )
-	{
-		return 0;
-	}
-	else
-	{
-		return DefWindowProc(hWnd, message, wParam, lParam);
-	}
-}
-*/
-
 LRESULT CALLBACK WindowProc( HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam )
 {
 	switch( message )
@@ -1110,11 +1057,6 @@ LRESULT CALLBACK WindowProc( HWND hWnd, UINT message, WPARAM wParam, LPARAM lPar
 			g_Glob.iWindowsMouseClick &= ~2UL;
 			//g_Glob.iWindowsMouseClick^=2;
 			break;
-
-//		case WM_GESTURE:
-//			// U77 - Touch for Windows 7
-//			// ensure tap = click (not mouse position)
-//			return DecodeGesture(hWnd, message, wParam, lParam);
 
 		case WM_SYSKEYDOWN:
 			g_wWinKey = static_cast<WORD>( wParam ); // leefix - 240604 - u54 - for WAIT KEY bug F10
@@ -5725,16 +5667,7 @@ DARKSDK DWORD_PTR GetDXVer$(DWORD_PTR pDestStr)
 
 	if (!buf[0])
 	{
-		// Could get the DX version the 'proper' way using the DXDiag library,
-		// except that it always fetches the latest version of DX on the system,
-		// ie 10 on Vista, 11 on Windows 7.
-		// Luckily those don't overwrite the DX version held in the registry so
-		// we can collect the value from there instead.
-		// If the exe is running in compatibility mode for XP or prior, then this
-		// will never be executed anyway.
-		// (TBH, I don't really understand why we even bother as if the required
-		//  version is not installed, we won't be able to run the exe anyway...)
-
+		// Fall back to the DirectX version recorded in the registry.
 		HKEY Key;
 		LONG Status;
 
