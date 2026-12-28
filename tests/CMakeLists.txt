@@ -21,6 +21,7 @@ add_executable(dbp_tests
     test_runtime_bundle.cpp
     test_pe_export_inspector.cpp
     test_core_runtime_api.cpp
+    test_core_string_perf_safety.cpp
     test_x64_pointer_safety.cpp
     test_target_abi.cpp
     test_x64_assembler.cpp
