@@ -81,13 +81,167 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cmake --build --preset ${{ matrix.preset }}
 
+      - name: Build targeted ASan plugin dependencies
+        if: matrix.preset == 'windows-x64-asan'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake --build --preset windows-x64-asan `
+            --target dbp_plugin_lightmapper dbp_plugin_objects dbp_plugin_sound dbp_plugin_system
+
       - name: Test
         shell: pwsh
         env:
+          ASAN_OPTIONS: halt_on_error=1:detect_leaks=0
           UBSAN_OPTIONS: halt_on_error=1:abort_on_error=1:print_stacktrace=1
         run: |
           $ErrorActionPreference = 'Stop'
-          ctest --preset ${{ matrix.preset }}
+          $testingDir = Join-Path $PWD "out/build/${{ matrix.preset }}/Testing"
+          New-Item -ItemType Directory -Path $testingDir -Force | Out-Null
+          $xmlPath = (Join-Path $testingDir 'dbp_tests.xml') -replace '\\', '/'
+          Remove-Item -LiteralPath $xmlPath -Force -ErrorAction SilentlyContinue
+          if ('${{ matrix.preset }}' -eq 'windows-x64-ubsan') {
+            $probeXmlPath = (Join-Path $testingDir 'dbp_ubsan_probe_tests.xml') -replace '\\', '/'
+            Remove-Item -LiteralPath $probeXmlPath -Force -ErrorAction SilentlyContinue
+            $env:GTEST_OUTPUT = "xml:$xmlPath"
+            ctest --preset windows-x64-ubsan -E '^dbp_ubsan_probe_tests$'
+            if ($LASTEXITCODE -ne 0) {
+              throw "ctest failed for windows-x64-ubsan (main suite) with exit code $LASTEXITCODE"
+            }
+            $env:GTEST_OUTPUT = "xml:$probeXmlPath"
+            ctest --preset windows-x64-ubsan -R '^dbp_ubsan_probe_tests$'
+            if ($LASTEXITCODE -ne 0) {
+              throw "ctest failed for windows-x64-ubsan (dbp_ubsan_probe_tests) with exit code $LASTEXITCODE"
+            }
+          } else {
+            $env:GTEST_OUTPUT = "xml:$xmlPath"
+            ctest --preset ${{ matrix.preset }}
+          }
+
+      - name: Verify unfiltered dbp_tests floor and dbp_codegen_runner_tests
+        if: matrix.preset == 'windows-x64-release'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $xmlPath = (Join-Path $PWD 'out/build/windows-x64-release/Testing/dbp_tests.xml') -replace '\\', '/'
+          if (-not (Test-Path -LiteralPath $xmlPath)) {
+            throw "Expected GoogleTest XML report missing at $xmlPath"
+          }
+          [xml]$report = Get-Content -LiteralPath $xmlPath -Raw
+          $total = [int]$report.testsuites.tests
+          $failures = [int]$report.testsuites.failures
+          $errors = [int]$report.testsuites.errors
+          $disabled = [int]$report.testsuites.disabled
+          $skipped = @($report.SelectNodes('//testcase[skipped or @result="skipped"]')).Count
+          Write-Host "dbp_tests XML summary: tests=$total failures=$failures errors=$errors disabled=$disabled skipped=$skipped"
+          if ($failures -ne 0 -or $errors -ne 0 -or $skipped -ne 0) {
+            throw "Unfiltered dbp_tests reported failures=$failures errors=$errors skipped=$skipped"
+          }
+          if ($total -lt 1807) {
+            throw "Unfiltered dbp_tests count $total is below expected floor 1807"
+          }
+          $registered = ctest --preset windows-x64-release -N -R '^dbp_codegen_runner_tests$' | Out-String
+          if ($LASTEXITCODE -ne 0 -or $registered -notmatch 'dbp_codegen_runner_tests') {
+            throw 'dbp_codegen_runner_tests is not registered in CTest (ensure Python3 is available).'
+          }
+          $runnerOut = ctest --preset windows-x64-release -V -R '^dbp_codegen_runner_tests$' 2>&1 | Out-String
+          $runnerExit = $LASTEXITCODE
+          Write-Host $runnerOut
+          if ($runnerExit -ne 0) {
+            throw "dbp_codegen_runner_tests failed with exit code $runnerExit."
+          }
+          if ($runnerOut -notmatch 'Ran ([5-9]|[1-9][0-9]+) tests' -or $runnerOut -notmatch '\bOK\b') {
+            throw 'dbp_codegen_runner_tests did not execute and pass the expected 5+ tests.'
+          }
+
+      - name: Run targeted ASan gate
+        if: matrix.preset == 'windows-x64-asan'
+        shell: pwsh
+        env:
+          ASAN_OPTIONS: halt_on_error=1:detect_leaks=0
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -version '[18.0,19.0)' -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (-not $vsPath) {
+            throw 'Visual Studio 2026 C++ toolset not found for ASan runtime lookup.'
+          }
+          $defaultVerFile = Join-Path $vsPath 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt'
+          $asanRuntime = $null
+          if (Test-Path -LiteralPath $defaultVerFile) {
+            $toolsVer = (Get-Content -LiteralPath $defaultVerFile -Raw).Trim()
+            $candidate = Join-Path $vsPath "VC\Tools\MSVC\$toolsVer\bin\Hostx64\x64\clang_rt.asan_dynamic-x86_64.dll"
+            if (Test-Path -LiteralPath $candidate) {
+              $asanRuntime = Get-Item -LiteralPath $candidate
+            }
+          }
+          if (-not $asanRuntime) {
+            $asanRuntime = Get-ChildItem -Path (Join-Path $vsPath 'VC\Tools\MSVC') -Filter 'clang_rt.asan_dynamic-x86_64.dll' -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match '\\bin\\Hostx64\\x64\\' } |
+              Sort-Object -Property FullName -Descending |
+              Select-Object -First 1
+          }
+          if (-not $asanRuntime) {
+            throw "clang_rt.asan_dynamic-x86_64.dll not found under $vsPath\VC\Tools\MSVC"
+          }
+          $env:PATH = "$($asanRuntime.DirectoryName);$env:PATH"
+          $binDir = Join-Path $PWD 'out/build/windows-x64-asan/bin/Debug'
+          $exePath = Join-Path $binDir 'dbp_tests.exe'
+          $testingDir = Join-Path $PWD 'out/build/windows-x64-asan/Testing'
+          New-Item -ItemType Directory -Path $testingDir -Force | Out-Null
+          $xmlPath = (Join-Path $testingDir 'dbp_tests_asan_targeted.xml') -replace '\\', '/'
+          Remove-Item -LiteralPath $xmlPath -Force -ErrorAction SilentlyContinue
+          $filter = '*VeryLongSingleLine*:LightMapperX64Test.*:ExpressionParserSymbolsTest.*:*Core*Array*:MemoryPETest.*:SoundPluginFixture.*:SystemPluginX64Test.*'
+          Push-Location $binDir
+          try {
+            & $exePath "--gtest_filter=$filter" "--gtest_output=xml:$xmlPath"
+            $asanExit = $LASTEXITCODE
+          } finally {
+            Pop-Location
+          }
+          if ($asanExit -ne 0) {
+            throw "Targeted ASan gate failed with exit code $asanExit."
+          }
+          if (-not (Test-Path -LiteralPath $xmlPath)) {
+            throw "Targeted ASan XML report missing at $xmlPath"
+          }
+          [xml]$report = Get-Content -LiteralPath $xmlPath -Raw
+          $total = [int]$report.testsuites.tests
+          $failures = [int]$report.testsuites.failures
+          $errors = [int]$report.testsuites.errors
+          $skipped = @($report.SelectNodes('//testcase[skipped or @result="skipped"]')).Count
+          Write-Host "Targeted ASan XML summary: tests=$total failures=$failures errors=$errors skipped=$skipped"
+          if ($total -le 0 -or $failures -ne 0 -or $errors -ne 0 -or $skipped -ne 0) {
+            throw "Targeted ASan gate invalid summary: tests=$total failures=$failures errors=$errors skipped=$skipped"
+          }
+          $suiteNames = @($report.testsuites.testsuite | ForEach-Object { $_.name })
+          $caseNames = @($report.testsuites.testsuite | ForEach-Object {
+            $s = $_.name
+            $_.testcase | ForEach-Object { "$s.$($_.name)" }
+          })
+          foreach ($pattern in @(
+            'VeryLongSingleLine',
+            '^LightMapperX64Test\.',
+            '^ExpressionParserSymbolsTest\.',
+            'Core.*Array',
+            '^MemoryPETest\.',
+            '^SoundPluginFixture\.',
+            '^SystemPluginX64Test\.'
+          )) {
+            if (-not ($caseNames | Where-Object { $_ -match $pattern })) {
+              throw "Targeted ASan gate matched zero test cases for pattern '$pattern' (suites: $($suiteNames -join ', '))"
+            }
+          }
+
+      - name: Run deploy and toolchain Pester tests
+        if: matrix.preset == 'windows-x64-release'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $result = Invoke-Pester -Path tests/deploy -PassThru
+          if ($result.FailedCount -ne 0 -or $result.PassedCount -eq 0) {
+            throw "Deploy/toolchain Pester tests failed: passed=$($result.PassedCount) failed=$($result.FailedCount)"
+          }
 
       - name: Run language conformance
         if: matrix.preset == 'windows-x64-release'
@@ -111,6 +265,7 @@ jobs:
           name: ${{ matrix.preset }}-test-diagnostics
           path: |
             out/build/${{ matrix.preset }}/Testing/Temporary/
+            out/build/${{ matrix.preset }}/Testing/*.xml
           if-no-files-found: ignore
           retention-days: 7
 
