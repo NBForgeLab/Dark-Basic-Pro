@@ -1014,10 +1014,17 @@ TEST_F(SoundPluginFixture, ThroughputBaselineAndRepeatedLoad) {
     std::printf("[PERF] 257x DeleteSound:         %8.2f ms\n", dDel);
 
     if (isXAudio2Backend) {
+#if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__)
         EXPECT_LT(d83, 250.0);
         EXPECT_LT(d700, 1000.0);
         EXPECT_LT(d318, 100.0);
         EXPECT_LT(dClone, 50.0);
+#else
+        (void)d83;
+        (void)d700;
+        (void)d318;
+        (void)dClone;
+#endif
     }
 }
 

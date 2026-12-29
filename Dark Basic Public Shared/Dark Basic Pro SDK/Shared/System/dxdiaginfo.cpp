@@ -246,13 +246,39 @@ HRESULT CDxDiagInfo::GetStringValue( IDxDiagContainer* pObject, const WCHAR* wst
     if( FAILED( hr = pObject->GetProp( wstrName, &var ) ) )
         return hr;
 
-    if( var.vt != VT_BSTR )
+    if( !strValue || nStrLen <= 0 )
+    {
+        VariantClear( &var );
         return E_INVALIDARG;
-    
+    }
+
+    if( var.vt != VT_BSTR )
+    {
+        VariantClear( &var );
+        return E_INVALIDARG;
+    }
+
+    memset( strValue, 0, static_cast<size_t>(nStrLen) * sizeof(TCHAR) );
+
+    if( !var.bstrVal )
+    {
+        VariantClear( &var );
+        return S_OK;
+    }
+
 #ifdef _UNICODE
-    wcsncpy( strValue, var.bstrVal, nStrLen-1 );
+    if( nStrLen > 1 )
+        wcsncpy( strValue, var.bstrVal, static_cast<size_t>(nStrLen - 1) );
 #else
-    wcstombs( strValue, var.bstrVal, nStrLen );   
+    if( nStrLen > 1 )
+    {
+        // wcstombs stops before splitting a multibyte char; clear on conversion error.
+        const size_t converted = wcstombs( strValue, var.bstrVal, static_cast<size_t>(nStrLen - 1) );
+        if( converted == static_cast<size_t>(-1) )
+            memset( strValue, 0, static_cast<size_t>(nStrLen) );
+        else
+            strValue[converted] = '\0';
+    }
 #endif
     strValue[nStrLen-1] = TEXT('\0');
     VariantClear( &var );

@@ -565,22 +565,58 @@ DARKSDK void EnableSystemKeys(void)
 	g_pGlob->bSystemKeyEnabled=true;
 }
 
+static inline LPSTR AllocCopyCString(DWORD_PTR existingPtr, const char* src)
+{
+	if (!g_pCreateDeleteStringFunction)
+		return nullptr;
+	if (!src)
+	{
+		if (existingPtr)
+			g_pCreateDeleteStringFunction(&existingPtr, 0);
+		return nullptr;
+	}
+	const size_t len = strlen(src);
+	if (len >= static_cast<size_t>(MAXDWORD))
+	{
+		if (existingPtr)
+			g_pCreateDeleteStringFunction(&existingPtr, 0);
+		return nullptr;
+	}
+	// Allocate into a fresh slot and copy before freeing existingPtr so real
+	// CreateSingleString (which does not free on dwSize > 0) never leaks and
+	// inputs aliasing existingPtr remain valid during the copy.
+	DWORD_PTR newSlot = 0;
+	g_pCreateDeleteStringFunction(&newSlot, static_cast<DWORD>(len + 1));
+	if (!newSlot)
+	{
+		if (existingPtr)
+			g_pCreateDeleteStringFunction(&existingPtr, 0);
+		return nullptr;
+	}
+	LPSTR dest = reinterpret_cast<LPSTR>(newSlot);
+	if (len > 0)
+		memcpy(dest, src, len);
+	dest[len] = '\0';
+	if (existingPtr)
+		g_pCreateDeleteStringFunction(&existingPtr, 0);
+	return dest;
+}
+
 DARKSDK void ExitPrompt(DWORD_PTR pString, DWORD_PTR pString2)
 {
-	LPSTR pReturnString=NULL;
+	if(!g_pGlob || !g_pCreateDeleteStringFunction)
+		return;
 	if(pString)
 	{
-		DWORD dwSize=static_cast<DWORD>(strlen((LPSTR)pString));
-		g_pCreateDeleteStringFunction((DWORD_PTR*)&pReturnString, dwSize+1);
-		g_pGlob->pExitPromptString = pReturnString;
-		strcpy(pReturnString, (LPSTR)pString);
+		g_pGlob->pExitPromptString = AllocCopyCString(
+			reinterpret_cast<DWORD_PTR>(g_pGlob->pExitPromptString),
+			reinterpret_cast<const char*>(pString));
 	}
 	if(pString2)
 	{
-		DWORD dwSize=static_cast<DWORD>(strlen((LPSTR)pString2));
-		g_pCreateDeleteStringFunction((DWORD_PTR*)&pReturnString, dwSize+1);
-		g_pGlob->pExitPromptString2 = pReturnString;
-		strcpy(pReturnString, (LPSTR)pString2);
+		g_pGlob->pExitPromptString2 = AllocCopyCString(
+			reinterpret_cast<DWORD_PTR>(g_pGlob->pExitPromptString2),
+			reinterpret_cast<const char*>(pString2));
 	}
 }
 
@@ -588,17 +624,22 @@ DARKSDK void ExitPrompt(DWORD_PTR pString, DWORD_PTR pString2)
 
 DARKSDK void EmptyChecklist( void )
 {
+	if(!g_pGlob)
+		return;
 	g_pGlob->checklistexists = false;
 	g_pGlob->checklisthasvalues = false;
 	g_pGlob->checklisthasstrings = false;
 	g_pGlob->checklistqty = 0;
+	if(!g_pGlob->checklist)
+		return;
 	for(DWORD ci=0; ci<g_pGlob->dwChecklistArraySize; ci++)
 	{
 		g_pGlob->checklist[ci].valuea=-1;
 		g_pGlob->checklist[ci].valueb=-1;
 		g_pGlob->checklist[ci].valuec=-1;
 		g_pGlob->checklist[ci].valued=-1;
-		strcpy(g_pGlob->checklist[ci].string, "");
+		if(g_pGlob->checklist[ci].string && g_pGlob->checklist[ci].dwStringSize > 0)
+			g_pGlob->checklist[ci].string[0] = '\0';
 	}
 }
 
@@ -704,17 +745,14 @@ DARKSDK DWORD_PTR ChecklistString( DWORD_PTR pDestStr, int iIndex )
 	}
 
 	// Free old string
-	if(pDestStr) g_pCreateDeleteStringFunction((DWORD_PTR*)&pDestStr, 0);
+	if(pDestStr && g_pCreateDeleteStringFunction) g_pCreateDeleteStringFunction((DWORD_PTR*)&pDestStr, 0);
 
 	// Return string
-	LPSTR pReturnString=NULL;
-	if(g_pGlob->checklist[iIndex-1].string)
+	if(g_pGlob->checklist && g_pGlob->checklist[iIndex-1].string)
 	{
-		DWORD dwSize=static_cast<DWORD>(strlen(g_pGlob->checklist[iIndex-1].string));
-		g_pCreateDeleteStringFunction((DWORD_PTR*)&pReturnString, dwSize+1);
-		strcpy(pReturnString, g_pGlob->checklist[iIndex-1].string);
+		return reinterpret_cast<DWORD_PTR>(AllocCopyCString(0, g_pGlob->checklist[iIndex-1].string));
 	}
-	return (DWORD_PTR)pReturnString;
+	return NULL;
 }
 
 // DLL Commands

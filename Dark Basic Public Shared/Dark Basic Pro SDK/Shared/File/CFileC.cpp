@@ -138,7 +138,7 @@ static inline void SafeStrCopy(char* dest, DWORD_PTR src, size_t maxLen)
 		return;
 	__try {
 		const char* s = reinterpret_cast<const char*>(src);
-		size_t len = strlen(s);
+		size_t len = strnlen(s, maxLen);
 		if (len >= maxLen) len = maxLen - 1;
 		memcpy(dest, s, len);
 		dest[len] = '\0';
@@ -214,7 +214,9 @@ DARKSDK void Constructor ( void )
 			CloseHandle ( hDevice );
 
 			// set up string for next drive
-			sprintf_s ( szDrive, sizeof(szDrive), "\\\\.\\PhysicalDrive%d", ++iIndex );
+			const int written = snprintf ( szDrive, sizeof(szDrive), "\\\\.\\PhysicalDrive%d", ++iIndex );
+			if ( written < 0 || static_cast<size_t>(written) >= sizeof(szDrive) )
+				break;
 
 			// access the next drive
 			hDevice = CreateFile ( szDrive, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
@@ -707,8 +709,10 @@ DARKSDK BOOL DB_ExecuteFileIndi ( DWORD* dwExecuteFileProcess, char* Operation, 
 			// relative
 			if (!_getcwd ( szDirectory, _MAX_PATH ))
 				return FALSE;
-			if (strcat_s ( szDirectory, sizeof(szDirectory), "\\" ) != 0 ||
-			    strcat_s ( szDirectory, sizeof(szDirectory), Path ) != 0)
+			std::string combined = szDirectory;
+			combined += '\\';
+			combined += Path;
+			if (!TryCopyPath(szDirectory, sizeof(szDirectory), combined.c_str()))
 				return FALSE;
 		}
 		pDirectory = szDirectory;
@@ -863,20 +867,27 @@ DARKSDK void SetDir( DWORD_PTR pString )
 DARKSDK void Dir(void)
 {
 	// Show CWD..
-	getcwd(filetext, _MAX_PATH);
-	strcat(filetext, ":");
-	g_pGlob->PrintStringFunction(filetext, true);
+	if (!_getcwd(filetext, sizeof(filetext)))
+		filetext[0] = '\0';
+	if (g_pGlob && g_pGlob->PrintStringFunction)
+	{
+		std::string header = filetext;
+		header += ':';
+		g_pGlob->PrintStringFunction(header.data(), true);
+	}
 
 	// List Files..
 	FFindFirstFile();
 	while(FGetFileReturnValue()!=-1L)
 	{
-		if(filedata.attrib & _A_SUBDIR)	
-			wsprintf(filetext, "<dir>%s", filedata.name);
-		else
-			wsprintf(filetext, "%s", filedata.name);
-		
-		g_pGlob->PrintStringFunction(filetext, true);
+		std::string line;
+		if(filedata.attrib & _A_SUBDIR)
+			line = "<dir>";
+		line += filedata.name;
+		TryCopyPath(filetext, sizeof(filetext), line.c_str());
+
+		if (g_pGlob && g_pGlob->PrintStringFunction)
+			g_pGlob->PrintStringFunction(line.data(), true);
 		FFindNextFile();
 	}
 	FFindCloseFile();
@@ -885,18 +896,31 @@ DARKSDK void Dir(void)
 DARKSDK void DriveList(void)
 {
 	// List Drives..
-	char storedrive[_MAX_PATH];
-	getcwd(storedrive, _MAX_PATH);
-	_strlwr(storedrive);
+	std::string storedCwd;
+	const DWORD needed = GetCurrentDirectoryA(0, nullptr);
+	if (needed > 0)
+	{
+		storedCwd.resize(needed);
+		const DWORD copied = GetCurrentDirectoryA(needed, storedCwd.data());
+		if (copied == 0 || copied >= needed)
+			storedCwd.clear();
+		else
+			storedCwd.resize(copied);
+	}
 	for(int drive = 1; drive <= 26; drive++)
 	{
 		if(!_chdrive( drive ))
 		{
-			wsprintf(filetext, "%c:", drive + 'A' - 1);
-			g_pGlob->PrintStringFunction(filetext, true);
+			const int written = snprintf(filetext, sizeof(filetext), "%c:", drive + 'A' - 1);
+			if (written > 0 && static_cast<size_t>(written) < sizeof(filetext) &&
+				g_pGlob && g_pGlob->PrintStringFunction)
+			{
+				g_pGlob->PrintStringFunction(filetext, true);
+			}
 		}
 	}
-	_chdrive( storedrive[0] - 'a' + 1 );
+	if (!storedCwd.empty())
+		SetCurrentDirectoryA(storedCwd.c_str());
 }
 
 DARKSDK void ChecklistForFiles(void)
@@ -924,10 +948,14 @@ DARKSDK void ChecklistForFiles(void)
 		{
 			size_t dwSize = strlen(filedata.name)+1;
 			if(dwSize>g_dwMaxStringSizeInEnum) g_dwMaxStringSizeInEnum=static_cast<DWORD>(dwSize);
-			if(g_bCreateChecklistNow)
+			if(g_bCreateChecklistNow && g_pGlob->checklist &&
+				g_pGlob->checklistqty >= 0 &&
+				static_cast<DWORD>(g_pGlob->checklistqty) < g_pGlob->dwChecklistArraySize)
 			{
-				strcpy(g_pGlob->checklist[g_pGlob->checklistqty].string, filedata.name);
-				g_pGlob->checklist[g_pGlob->checklistqty].valuea = FGetActualTypeValue(filedata.attrib);
+				GlobChecklistStruct& entry = g_pGlob->checklist[g_pGlob->checklistqty];
+				if (entry.string && entry.dwStringSize > 0)
+					TryCopyPath(entry.string, entry.dwStringSize, filedata.name);
+				entry.valuea = FGetActualTypeValue(filedata.attrib);
 			}
 			g_pGlob->checklistqty++;
 			FFindNextFile();
@@ -944,15 +972,13 @@ DARKSDK void ChecklistForDrives(void)
 
 	memset ( szList, 0, sizeof ( szList ) );
 
-	strcpy_s ( szList [ iCount++ ], sizeof(szList[0]), "a:\\" );
+	TryCopyPath ( szList [ iCount++ ], sizeof(szList[0]), "a:\\" );
 
-	for ( int iCounter = 0; iCounter < MAX_HARD_DRIVE; iCounter++ )
+	for ( int iCounter = 0; iCounter < MAX_HARD_DRIVE && iCount < 26; iCounter++ )
 	{
-		if ( GetDriveType ( g_HardDiskLetters [ iCounter ] ) == DRIVE_FIXED )
-			strcpy_s ( szList [ iCount++ ], sizeof(szList[0]), g_HardDiskLetters [ iCounter ] );
-
-		if ( GetDriveType ( g_HardDiskLetters [ iCounter ] ) == DRIVE_CDROM )
-			strcpy_s ( szList [ iCount++ ], sizeof(szList[0]), g_HardDiskLetters [ iCounter ] );
+		const UINT driveType = GetDriveType ( g_HardDiskLetters [ iCounter ] );
+		if ( driveType == DRIVE_FIXED || driveType == DRIVE_CDROM )
+			TryCopyPath ( szList [ iCount++ ], sizeof(szList[0]), g_HardDiskLetters [ iCounter ] );
 	}
 
 	
@@ -967,7 +993,12 @@ DARKSDK void ChecklistForDrives(void)
 
 	for( int c=0; c<g_pGlob->checklistqty; c++)
 	{
-		strcpy_s(g_pGlob->checklist[c].string, 255, szList[c]);
+		if (g_pGlob->checklist && static_cast<DWORD>(c) < g_pGlob->dwChecklistArraySize)
+		{
+			GlobChecklistStruct& entry = g_pGlob->checklist[c];
+			if (entry.string && entry.dwStringSize > 0)
+				TryCopyPath(entry.string, entry.dwStringSize, szList[c]);
+		}
 	}
 
 	/*
@@ -1835,7 +1866,7 @@ DARKSDK void MakePathToThisFolder(char* thepathiwant)
 	char filepath[8][256];
 	int filepathindex=0;
 	for(size_t n=0; n<8; n++)
-		strcpy_s(filepath[n], sizeof(filepath[n]), "");
+		filepath[n][0] = '\0';
 
 	for(size_t n=0; n<strlen(file); n++)
 	{
@@ -1845,13 +1876,15 @@ DARKSDK void MakePathToThisFolder(char* thepathiwant)
 
 			// Get folder name
 			char folder[256];
-			
+			if(n >= sizeof(folder))
+				return;
+
 			for(o=0; o<n; o++)
 				folder[o]=file[o];
 			folder[o]=0;
 
 			// Copy and store it
-			strcpy_s(filepath[filepathindex], sizeof(filepath[filepathindex]), folder);
+			TryCopyPath(filepath[filepathindex], sizeof(filepath[filepathindex]), folder);
 			if(filepathindex<7) filepathindex++;
 
 			// Truncate and continue
@@ -1864,8 +1897,8 @@ DARKSDK void MakePathToThisFolder(char* thepathiwant)
 	}
 
 	// Store current directory
-	char olddir[256];
-	_getcwd(olddir, 256);
+	char olddir[_MAX_PATH] = {};
+	const bool hasOldDir = (_getcwd(olddir, static_cast<int>(sizeof(olddir))) != nullptr);
 
 	// If filename has a path, and it doesnt exist, make it
 	for(int m=0; m<filepathindex; m++)
@@ -1881,7 +1914,8 @@ DARKSDK void MakePathToThisFolder(char* thepathiwant)
 	}
 
 	// Restore directory
-	chdir(olddir);
+	if (hasOldDir)
+		chdir(olddir);
 }
 
 DARKSDK void ReadFileBlock( int f, DWORD_PTR pFilename )
@@ -2307,8 +2341,7 @@ DARKSDK void WriteDirBlock( int f, DWORD_PTR pFilename )
 
 			// Count files in dirblock
 			DWORD Count=0;
-			char RelativeDir[256];
-			strcpy(RelativeDir,"");
+			char RelativeDir[256] = {};
 			WriteDirContents(f, DirString, false, &Count, RelativeDir);
 
 			// Write Header to DirBlock
@@ -2317,7 +2350,7 @@ DARKSDK void WriteDirBlock( int f, DWORD_PTR pFilename )
 				RunTimeWarning(RUNTIMEERROR_CANNOTWRITETOFILE);
 
 			// Write all files in dir
-			strcpy(RelativeDir,"");
+			RelativeDir[0] = '\0';
 			WriteDirContents(f, DirString, true, &Count, RelativeDir);
 		}
 		else
@@ -2503,7 +2536,7 @@ DARKSDK DWORD_PTR GetDir( DWORD_PTR pDestStr )
 DARKSDK DWORD_PTR GetFileName( DWORD_PTR pDestStr )
 {
 	if(hInternalFile != -1 && hInternalFile != 0 && FileReturnValue != -1)
-		strcpy_s(m_pWorkString, sizeof(m_pWorkString), filedata.name);
+		TryCopyPath(m_pWorkString, sizeof(m_pWorkString), filedata.name);
 	else
 		m_pWorkString[0] = '\0';
 
@@ -2526,7 +2559,11 @@ DARKSDK DWORD_PTR GetFileDate( DWORD_PTR pDestStr )
 	{
 		const char* timestr = ctime(&(filedata.time_write));
 		if (timestr)
-			sprintf_s(m_pWorkString, sizeof(m_pWorkString), "%.24s", timestr);
+		{
+			const int written = snprintf(m_pWorkString, sizeof(m_pWorkString), "%.24s", timestr);
+			if (written < 0 || static_cast<size_t>(written) >= sizeof(m_pWorkString))
+				m_pWorkString[0] = '\0';
+		}
 		else
 			m_pWorkString[0] = '\0';
 	}
@@ -2544,7 +2581,11 @@ DARKSDK DWORD_PTR GetFileCreation( DWORD_PTR pDestStr )
 	{
 		const char* timestr = ctime(&(filedata.time_create));
 		if (timestr)
-			sprintf_s(m_pWorkString, sizeof(m_pWorkString), "%.24s", timestr);
+		{
+			const int written = snprintf(m_pWorkString, sizeof(m_pWorkString), "%.24s", timestr);
+			if (written < 0 || static_cast<size_t>(written) >= sizeof(m_pWorkString))
+				m_pWorkString[0] = '\0';
+		}
 		else
 			m_pWorkString[0] = '\0';
 	}
