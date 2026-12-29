@@ -630,6 +630,30 @@ public:
 
 } // namespace
 
+TEST(MemoryPETest, NativeImportsHaveBalancedOwnershipOnUnloadFailureAndFreeAll) {
+    MemoryPETestEnv env;
+    constexpr auto dll = "dbp_native_import_fixture.dll";
+    ASSERT_EQ(GetModuleHandleA(dll), nullptr);
+    auto load = [&](const char* name, const char* symbol) {
+        const auto bytes = BuildSyntheticPe64Dll(1030, 1, {{dll, {symbol}}});
+        return MemoryPE::LoadFromMemory(
+            reinterpret_cast<const char*>(bytes.data()), bytes.size(), name);
+    };
+    ASSERT_EQ(load("BadImport.dll", "AbsentExport"), nullptr);
+    EXPECT_EQ(GetModuleHandleA(dll), nullptr);
+    const auto a = load("ClientA.dll", "NativeImportProbe");
+    const auto b = load("ClientB.dll", "NativeImportProbe");
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+    MemoryPE::UnloadModule(a);
+    EXPECT_NE(GetModuleHandleA(dll), nullptr);
+    MemoryPE::UnloadModule(b);
+    EXPECT_EQ(GetModuleHandleA(dll), nullptr);
+    ASSERT_NE(load("ClientC.dll", "NativeImportProbe"), nullptr);
+    MemoryPE::FreeAll();
+    EXPECT_EQ(GetModuleHandleA(dll), nullptr);
+}
+
 TEST(MemoryPETest, RepeatedLoadFromVFSDeduplicatesAcrossCaseAndPath) {
     MemoryPETestEnv env;
     ASSERT_TRUE(VFSRegistry::RegisterOwned(

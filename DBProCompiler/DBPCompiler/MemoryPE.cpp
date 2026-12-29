@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -30,6 +31,11 @@ enum class ModuleState {
     Unloaded,
 };
 
+struct ReleaseNativeImport {
+    void operator()(HMODULE module) const noexcept { ::FreeLibrary(module); }
+};
+using NativeImport = std::unique_ptr<std::remove_pointer_t<HMODULE>, ReleaseNativeImport>;
+
 struct ModuleEntry {
     std::string key;
     std::string name;
@@ -42,6 +48,9 @@ struct ModuleEntry {
     bool initialized = false;
     std::vector<HMODULE> dependencies;
     std::vector<HMODULE> backEdgeTargets;
+    // Every successful LoadLibraryEx owns one reference, even for duplicate
+    // handles. Keep these separate from the VFS dependency graph.
+    std::vector<NativeImport> nativeImports;
 };
 
 struct AcquireResult {
@@ -296,6 +305,10 @@ void ReleaseModulesIterative(std::vector<HMODULE> worklist) {
             for (const auto& item : toFree) {
                 ReleaseImageResources(item.baseAddress, item.functionTable);
             }
+            // FreeLibrary can run user code. Never call it under g_loaderMutex.
+            for (const auto& entry : deadBatch) {
+                entry->nativeImports.clear();
+            }
             g_loaderCv.notify_all();
         }
     }
@@ -325,6 +338,14 @@ public:
     void AddBackEdgeTarget(const HMODULE target) {
         std::lock_guard lock(g_loaderMutex);
         entry_->backEdgeTargets.push_back(target);
+    }
+
+    HMODULE LoadNativeImport(const char* name) {
+        NativeImport module(dbp::dll::LoadApplicationDLLA(name));
+        if (!module) return nullptr;
+        // The loading thread alone owns this list until Commit publishes it.
+        entry_->nativeImports.push_back(std::move(module));
+        return entry_->nativeImports.back().get();
     }
 
     void Commit(const bool initialized) {
@@ -382,6 +403,7 @@ private:
         }
 
         ReleaseImageResources(baseToFree, funcTableToDelete);
+        entry_->nativeImports.clear();
         g_loaderCv.notify_all();
     }
 
@@ -502,7 +524,7 @@ HMODULE ResolveImportModuleCallback(std::string_view dllName, void* context) {
         return vfsImport.module;
     }
     const std::string nullTerminated(dllName);
-    return dbp::dll::LoadApplicationDLLA(nullTerminated.c_str());
+    return guard->LoadNativeImport(nullTerminated.c_str());
 }
 
 [[nodiscard]] bool MapAndInitializeReserved(
@@ -857,6 +879,9 @@ void MemoryPE::FreeAll() {
     for (const auto& item : toFree) {
         dbp::memory_pe::ReleaseImageResources(
             item.baseAddress, item.functionTable);
+    }
+    for (const auto& entry : snapshot) {
+        entry->nativeImports.clear();
     }
     g_loaderCv.notify_all();
 }

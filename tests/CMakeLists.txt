@@ -144,8 +144,11 @@ add_executable(dbp_tests
 
 dbp_apply_modern_cpp_options(dbp_tests)
 
-# Codegen fixtures load these command tables from DLLs next to the test binary.
-add_dependencies(dbp_tests DBProCore dbp_plugin_text)
+# Exercise the freshly built plugins even when Install/Compiler has old DLLs.
+add_library(dbp_native_import_fixture SHARED native_import_fixture.cpp)
+add_dependencies(dbp_tests
+    DBProCore dbp_plugin_text dbp_plugin_system dbp_plugin_sound dbp_plugin_file
+    dbp_plugin_objects dbp_plugin_lightmapper dbp_native_import_fixture)
 
 target_link_libraries(dbp_tests PRIVATE
     dbp_package
@@ -196,6 +199,11 @@ if(MSVC)
 endif()
 
 set(dbp_test_properties TIMEOUT 180)
+if(DBP_ENABLE_ASAN)
+    # CTest runs the entire instrumented suite in one process. Its timeout
+    # covers the sum of all cases, including the compiler soak tests.
+    set(dbp_test_properties TIMEOUT 600)
+endif()
 if(DBP_ENABLE_ASAN AND MSVC)
     get_filename_component(dbp_msvc_runtime_directory "${CMAKE_CXX_COMPILER}" DIRECTORY)
     list(APPEND dbp_test_properties
