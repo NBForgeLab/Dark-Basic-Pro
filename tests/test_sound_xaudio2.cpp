@@ -11,6 +11,7 @@
 #include <mmsystem.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -943,67 +944,96 @@ TEST_F(SoundPluginFixture, ThroughputBaselineAndRepeatedLoad) {
         sharedPool.push_back(WriteTempWav("shared_" + std::to_string(i) + ".wav", baseWavBytes).string());
     }
 
-    // 1) 83 x LoadSound(2D)
-    auto t0 = Clock::now();
-    for (int i = 0; i < 83; ++i) {
-        pLoadSound3(paths2D[i].data(), 1 + i, 0, 1);
-    }
-    auto t1 = Clock::now();
-    for (int i = 0; i < 83; ++i) {
-        ASSERT_EQ(pGetSoundExist(1 + i), 1);
-        pDeleteSound(1 + i);
-    }
+    // Measure first use separately. First reads of newly created WAVs include
+    // filesystem work that varies with the test directory and the host.
+    // Each measured pass still builds and destroys every sound from disk.
+    struct Sample {
+        double load2D, load3D, repeated, clone, exist, remove;
+    };
+    auto runBatch = [&](Sample& sample) {
+        // 1) 83 x LoadSound(2D)
+        auto t0 = Clock::now();
+        for (int i = 0; i < 83; ++i) {
+            pLoadSound3(paths2D[i].data(), 1 + i, 0, 1);
+        }
+        auto t1 = Clock::now();
+        for (int i = 0; i < 83; ++i) {
+            ASSERT_EQ(pGetSoundExist(1 + i), 1);
+            pDeleteSound(1 + i);
+        }
 
-    // 2) 700 x Load3DSound(3D)
-    auto t2 = Clock::now();
-    for (int i = 0; i < 700; ++i) {
-        pLoad3DSound2(paths3D[i].data(), 1000 + i, 1);
-    }
-    auto t3 = Clock::now();
-    for (int i = 0; i < 700; ++i) {
-        ASSERT_EQ(pGetSoundExist(1000 + i), 1);
-        pDeleteSound(1000 + i);
-    }
+        // 2) 700 x Load3DSound(3D)
+        auto t2 = Clock::now();
+        for (int i = 0; i < 700; ++i) {
+            pLoad3DSound2(paths3D[i].data(), 1000 + i, 1);
+        }
+        auto t3 = Clock::now();
+        for (int i = 0; i < 700; ++i) {
+            ASSERT_EQ(pGetSoundExist(1000 + i), 1);
+            pDeleteSound(1000 + i);
+        }
 
-    // 3) [318]-like: 23 x 2D + 184 x 3D (repeated WAV paths)
-    auto t4 = Clock::now();
-    for (int i = 0; i < 23; ++i) {
-        pLoadSound3(sharedPool[i % sharedPool.size()].data(), 2000 + i, 0, 1);
-    }
-    for (int i = 0; i < 184; ++i) {
-        pLoad3DSound2(sharedPool[i % sharedPool.size()].data(), 3000 + i, 1);
-    }
-    auto t5 = Clock::now();
+        // 3) [318]-like: 23 x 2D + 184 x 3D (repeated WAV paths)
+        auto t4 = Clock::now();
+        for (int i = 0; i < 23; ++i) {
+            pLoadSound3(sharedPool[i % sharedPool.size()].data(), 2000 + i, 0, 1);
+        }
+        for (int i = 0; i < 184; ++i) {
+            pLoad3DSound2(sharedPool[i % sharedPool.size()].data(), 3000 + i, 1);
+        }
+        auto t5 = Clock::now();
 
-    // 4) 50 x CloneSound
-    auto t6 = Clock::now();
-    for (int i = 0; i < 50; ++i) {
-        pCloneSound(4000 + i, 3000 + (i % 184));
+        // 4) 50 x CloneSound
+        auto t6 = Clock::now();
+        for (int i = 0; i < 50; ++i) {
+            pCloneSound(4000 + i, 3000 + (i % 184));
+        }
+        auto t7 = Clock::now();
+        for (int i = 0; i < 50; ++i) ASSERT_EQ(pGetSoundExist(4000 + i), 1);
+        for (int i = 0; i < 23; ++i) ASSERT_EQ(pGetSoundExist(2000 + i), 1);
+
+        // 5) 10000 x GetSoundExist
+        volatile int existSum = 0;
+        auto t8 = Clock::now();
+        for (int i = 0; i < 10000; ++i) {
+            existSum += pGetSoundExist(3000 + (i % 184));
+        }
+        auto t9 = Clock::now();
+        EXPECT_EQ(existSum, 10000);
+
+        // 6) DeleteSound (23 + 184 + 50 = 257)
+        auto t10 = Clock::now();
+        for (int i = 0; i < 50; ++i) pDeleteSound(4000 + i);
+        for (int i = 0; i < 23; ++i) pDeleteSound(2000 + i);
+        for (int i = 0; i < 184; ++i) pDeleteSound(3000 + i);
+        auto t11 = Clock::now();
+
+        for (int i = 0; i < 184; ++i) ASSERT_EQ(pGetSoundExist(3000 + i), 0);
+        sample = {ms(t0, t1), ms(t2, t3), ms(t4, t5),
+                  ms(t6, t7), ms(t8, t9), ms(t10, t11)};
+    };
+
+    Sample first{};
+    ASSERT_NO_FATAL_FAILURE(runBatch(first));
+    RecordProperty("first_load_2d_ms", std::to_string(first.load2D));
+    RecordProperty("first_load_3d_ms", std::to_string(first.load3D));
+    std::array<Sample, 3> samples{};
+    for (auto& sample : samples) {
+        ASSERT_NO_FATAL_FAILURE(runBatch(sample));
     }
-    auto t7 = Clock::now();
-
-    // 5) 10000 x GetSoundExist
-    volatile int existSum = 0;
-    auto t8 = Clock::now();
-    for (int i = 0; i < 10000; ++i) {
-        existSum += pGetSoundExist(3000 + (i % 184));
-    }
-    auto t9 = Clock::now();
-    EXPECT_EQ(existSum, 10000);
-
-    // 6) DeleteSound (23 + 184 + 50 = 257)
-    auto t10 = Clock::now();
-    for (int i = 0; i < 50; ++i) pDeleteSound(4000 + i);
-    for (int i = 0; i < 23; ++i) pDeleteSound(2000 + i);
-    for (int i = 0; i < 184; ++i) pDeleteSound(3000 + i);
-    auto t11 = Clock::now();
-
-    const double d83 = ms(t0, t1);
-    const double d700 = ms(t2, t3);
-    const double d318 = ms(t4, t5);
-    const double dClone = ms(t6, t7);
-    const double dExist = ms(t8, t9);
-    const double dDel = ms(t10, t11);
+    const auto median = [&](double Sample::*metric) {
+        std::array<double, 3> values{samples[0].*metric, samples[1].*metric, samples[2].*metric};
+        std::sort(values.begin(), values.end());
+        return values[1];
+    };
+    const double d83 = median(&Sample::load2D);
+    const double d700 = median(&Sample::load3D);
+    const double d318 = median(&Sample::repeated);
+    const double dClone = median(&Sample::clone);
+    const double dExist = median(&Sample::exist);
+    const double dDel = median(&Sample::remove);
+    RecordProperty("median_load_2d_ms", std::to_string(d83));
+    RecordProperty("median_load_3d_ms", std::to_string(d700));
 
     std::printf("[PERF] backend=%s\n", isXAudio2Backend ? "XAudio2" : "DirectSound");
     std::printf("[PERF] 83x LoadSound(2D):        %8.2f ms (%.3f ms/sound)\n", d83, d83 / 83.0);

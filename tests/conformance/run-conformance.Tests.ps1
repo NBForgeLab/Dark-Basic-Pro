@@ -26,6 +26,18 @@ BeforeDiscovery {
     }
 }
 
+Describe "Conformance process completion" -Tag 'conformance' {
+    It "Reports the real exit code after output.txt appears" {
+        $child = 'Set-Content -LiteralPath output.txt -Value ready; Start-Sleep -Milliseconds 800; exit 23'
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))
+        $result = Invoke-ProcessWithTimeout -FileName (Get-Process -Id $PID).Path `
+            -Arguments "-NoProfile -EncodedCommand $encoded" -WorkingDirectory $TestDrive
+        $result.HasExited | Should -BeTrue
+        $result.ExitCode | Should -Be 23
+        Get-Content -LiteralPath (Join-Path $TestDrive "output.txt") | Should -Be "ready"
+    }
+}
+
 Describe "DarkBASIC Language Conformance" -Tag 'conformance', 'compiler-e2e' {
     BeforeAll {
         $script:CompilerPath = Get-ConformanceCompilerPath

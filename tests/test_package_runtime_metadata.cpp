@@ -13,7 +13,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -48,11 +49,16 @@ RuntimeDescriptor TestDescriptor() {
 
 std::vector<std::uint8_t> ReadFile(
     const std::filesystem::path& path) {
-    std::ifstream input(path, std::ios::binary);
-    return {
-        std::istreambuf_iterator<char>(input),
-        std::istreambuf_iterator<char>(),
-    };
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    input.exceptions(std::ios::failbit | std::ios::badbit);
+    const std::streamoff length = input.tellg();
+    if (length <= 0 || length > (std::numeric_limits<std::streamsize>::max)()) {
+        throw std::runtime_error("Cannot read the executable fixture");
+    }
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
+    input.seekg(0);
+    input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(length));
+    return bytes;
 }
 
 class MetadataFixture : public testing::Test {

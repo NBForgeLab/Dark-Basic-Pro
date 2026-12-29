@@ -2,8 +2,7 @@ Set-StrictMode -Version 3.0
 
 <#
 .SYNOPSIS
-    Runs a child process with a hard timeout, polling for the DarkBASIC
-    headless-runner "output.txt" completion marker.
+    Runs a child process with a deadline and collects its actual exit status.
 
 .DESCRIPTION
     Every child process gets its own private TEMP/TMP so concurrent
@@ -52,10 +51,6 @@ function Invoke-ProcessWithTimeout {
                 $psi.RedirectStandardError = $true
             }
 
-            # Pre-clean any existing output.txt files to ensure clean detection
-            Get-ChildItem -Path $privateTempRoot -Filter "output.txt" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-            Get-ChildItem -Path $WorkingDirectory -Filter "output.txt" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-
             $p = [System.Diagnostics.Process]::Start($psi)
 
             $captureOutput = -not $NoRedirect
@@ -64,69 +59,38 @@ function Invoke-ProcessWithTimeout {
                 $stderrTask = $p.StandardError.ReadToEndAsync()
             }
 
-            $pollIntervalMs = 50
-            $elapsedMs = 0
-            $hasExitedBool = $false
-
-            while ($elapsedMs -lt $TimeoutMs) {
-                if ($p.WaitForExit($pollIntervalMs)) {
-                    $hasExitedBool = $true
-                    break
-                }
-                $elapsedMs += $pollIntervalMs
-
-                # DarkBASIC Pro GUI apps in headless test-runner mode signal
-                # completion by writing output.txt; stop polling when it appears.
-                $outTxt1 = Join-Path $WorkingDirectory "output.txt"
-                $outTxt2 = Join-Path $privateTempRoot "output.txt"
-                $outTxt3 = Get-ChildItem -Path $privateTempRoot -Filter "output.txt" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-
-                if (Test-Path -LiteralPath $outTxt1 -PathType Leaf) {
-                    Start-Sleep -Milliseconds 100
-                    $hasExitedBool = $true
-                    try { $p.Kill() } catch {}
-                    break
-                }
-                if (Test-Path -LiteralPath $outTxt2 -PathType Leaf) {
-                    Start-Sleep -Milliseconds 100
-                    Copy-Item -LiteralPath $outTxt2 -Destination $outTxt1 -Force -ErrorAction SilentlyContinue
-                    $hasExitedBool = $true
-                    try { $p.Kill() } catch {}
-                    break
-                }
-                if ($null -ne $outTxt3) {
-                    Start-Sleep -Milliseconds 100
-                    Copy-Item -LiteralPath $outTxt3.FullName -Destination $outTxt1 -Force -ErrorAction SilentlyContinue
-                    $hasExitedBool = $true
-                    try { $p.Kill() } catch {}
-                    break
-                }
-            }
-
-            if (-not $hasExitedBool) {
-                try { $p.Kill() } catch {}
-            }
-
-            # Always drain redirected pipes after the process has finished.
-            if ($captureOutput -and $hasExitedBool) {
-                try { $p.WaitForExit() } catch {}
-                try {
-                    [System.Threading.Tasks.Task]::WaitAll(
-                        @($stdoutTask, $stderrTask), 5000) | Out-Null
-                    if ($stdoutTask.IsCompleted) {
-                        $stdoutStr = $stdoutTask.Result
-                    }
-                    if ($stderrTask.IsCompleted) {
-                        $stderrStr = $stderrTask.Result
-                    }
-                } catch {}
-            }
-
-            if (-not $hasExitedBool) {
-                $exitCode = -1
-                try { $p.WaitForExit() } catch {}
+            $hasExitedBool = $p.WaitForExit($TimeoutMs)
+            if ($hasExitedBool) {
+                $exitCode = $p.ExitCode
             } else {
-                try { $exitCode = $p.ExitCode } catch { $exitCode = 0 }
+                if (-not $p.HasExited) {
+                    try { $p.Kill($true) }
+                    catch [System.InvalidOperationException] {
+                        if (-not $p.HasExited) { throw }
+                    }
+                }
+                [void]$p.WaitForExit(5000)
+                $exitCode = -1
+            }
+
+            # Output files can appear before a child completes. Copy them only
+            # after exit so reaching a write does not hide a failure on shutdown.
+            if ($hasExitedBool) {
+                $outputPath = Join-Path $WorkingDirectory "output.txt"
+                if (-not (Test-Path -LiteralPath $outputPath -PathType Leaf)) {
+                    $privateOutput = Get-ChildItem -LiteralPath $privateTempRoot -Filter "output.txt" -File -Recurse |
+                        Select-Object -First 1
+                    if ($null -ne $privateOutput) {
+                        Copy-Item -LiteralPath $privateOutput.FullName -Destination $outputPath
+                    }
+                }
+            }
+
+            if ($captureOutput) {
+                if ([System.Threading.Tasks.Task]::WaitAll(@($stdoutTask, $stderrTask), 5000)) {
+                    $stdoutStr = $stdoutTask.Result
+                    $stderrStr = $stderrTask.Result
+                }
             }
 
             return [pscustomobject]@{
@@ -303,9 +267,6 @@ function Invoke-ConformanceCase {
             $appOutput = $appResult.Stdout
 
             $outputTxtFile = Join-Path $workspace "output.txt"
-            if (-not (Test-Path -LiteralPath $outputTxtFile -PathType Leaf)) {
-                $outputTxtFile = Join-Path ([IO.Path]::GetFullPath((Join-Path $workspace ".."))) "output.txt"
-            }
             if (Test-Path -LiteralPath $outputTxtFile -PathType Leaf) {
                 $appOutput += "`n" + (Get-Content -LiteralPath $outputTxtFile -Raw)
             }

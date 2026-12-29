@@ -128,8 +128,21 @@ std::string ReadListing(DWORD used)
 
 } // namespace
 
+static bool EnvironmentFlagEnabled(const wchar_t* name)
+{
+    wchar_t value[2]{};
+    return GetEnvironmentVariableW(name, value, 2) == 1 && value[0] == L'1';
+}
+
 void EnsureEnvironment()
 {
+#if defined(DBP_TESTS_COMPILATION)
+    // Trace emits a line per instruction to two sinks. Keep diagnostics, but
+    // avoid timing console and log rotation instead of the compiler itself.
+    if (!EnvironmentFlagEnabled(L"DBP_CODEGEN_TRACE")) {
+        spdlog::set_level(spdlog::level::warn);
+    }
+#endif
     if (g_harnessCompiler == nullptr) {
         g_harnessCompiler = new CDBPCompiler(g_harnessCompilerPath);
     }
@@ -519,8 +532,7 @@ std::filesystem::path GoldensDirectory()
 
 bool UpdateGoldensEnabled()
 {
-    const char* value = std::getenv("DBP_UPDATE_GOLDENS");
-    return value != nullptr && std::string(value) == "1";
+    return EnvironmentFlagEnabled(L"DBP_UPDATE_GOLDENS");
 }
 
 std::optional<std::string> FirstDifference(std::string_view expected, std::string_view actual)

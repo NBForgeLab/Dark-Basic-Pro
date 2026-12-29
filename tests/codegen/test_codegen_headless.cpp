@@ -15,6 +15,10 @@
 #include <string>
 #include <vector>
 
+#if defined(__SANITIZE_ADDRESS__)
+#include <sanitizer/allocator_interface.h>
+#endif
+
 #ifdef _MSC_VER
 // windows.h must precede psapi.h: the latter relies on types (DWORD, SIZE_T)
 // defined by the former, and including it first makes PROCESS_MEMORY_COUNTERS
@@ -34,6 +38,7 @@ using namespace dbp::codegen;
 namespace {
 
 #ifdef _MSC_VER
+#if !defined(__SANITIZE_ADDRESS__)
 std::size_t CurrentWorkingSetBytes()
 {
     PROCESS_MEMORY_COUNTERS counters{};
@@ -43,6 +48,7 @@ std::size_t CurrentWorkingSetBytes()
     }
     return 0;
 }
+#endif
 
 DWORD CurrentHandleCount()
 {
@@ -175,10 +181,11 @@ TEST_F(CodegenHeadlessTest, RepeatedCompilationDoesNotLeakHandles)
 }
 
 // ---------------------------------------------------------------------------
-// Working-set growth across a long soak is a coarse but effective tripwire for
-// unbounded caches keyed on per-compilation data.
+// The native working set catches growth across the whole process. Under
+// AddressSanitizer, its quarantine deliberately retains freed blocks.
+// Measure live bytes in the sanitizer allocator for that build.
 // ---------------------------------------------------------------------------
-TEST_F(CodegenHeadlessTest, WorkingSetStaysBoundedAcrossSoak)
+TEST_F(CodegenHeadlessTest, CompilationMemoryStaysBoundedAcrossSoak)
 {
 #ifdef _MSC_VER
     constexpr int kWarmup = 10;
@@ -188,18 +195,27 @@ TEST_F(CodegenHeadlessTest, WorkingSetStaysBoundedAcrossSoak)
         (void)CompileSoakProgram();
     }
 
-    const std::size_t before = CurrentWorkingSetBytes();
+#if defined(__SANITIZE_ADDRESS__)
+    const auto measure = __sanitizer_get_current_allocated_bytes;
+    constexpr auto metric = "ASan live allocations";
+#else
+    const auto measure = CurrentWorkingSetBytes;
+    constexpr auto metric = "working set";
+#endif
+    const std::size_t before = measure();
     for (int i = 0; i < kMeasured; ++i) {
         (void)CompileSoakProgram();
     }
-    const std::size_t after = CurrentWorkingSetBytes();
+    const std::size_t after = measure();
+    RecordProperty("bytes_before_soak", std::to_string(before));
+    RecordProperty("bytes_after_soak", std::to_string(after));
 
     // 8 MB of slack absorbs allocator arena growth; a real per-compile leak
     // over 60 runs is far larger.
     ASSERT_GT(before, 0u);
     ASSERT_GT(after, 0u);
     EXPECT_LT(after, before + (8u * 1024u * 1024u))
-        << "working set grew from " << (before / 1024) << " KB to " << (after / 1024)
+        << metric << " grew from " << (before / 1024) << " KB to " << (after / 1024)
         << " KB over " << kMeasured << " compilations.";
 #else
     GTEST_SKIP() << "working-set measurement is Windows-only";
