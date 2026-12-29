@@ -10,6 +10,8 @@
 #include <gtest/gtest.h>
 #include <windows.h>
 
+#include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -799,6 +801,54 @@ std::string StripCommentsAndLiterals(const std::string& src) {
 }
 
 } // namespace
+
+TEST_F(DBProCoreStringArrayFixture, WorkshopLookupRechecksTheSiblingOnEveryLoad) {
+	namespace fs = std::filesystem;
+	const fs::path folder = fs::temp_directory_path() /
+		("dbp_workshop_lookup_" + std::to_string(GetCurrentProcessId()) + "_" +
+			std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	ASSERT_TRUE(fs::create_directory(folder));
+	const fs::path sibling = folder / "_e_sound.wav";
+	struct Cleanup {
+		fs::path sibling;
+		fs::path folder;
+		~Cleanup() {
+			std::error_code ignored;
+			fs::remove(sibling, ignored);
+			fs::remove(folder, ignored);
+		}
+	} cleanup{sibling, folder};
+
+	const std::string plain = (folder / "sound.wav").string();
+	std::array<char, MAX_PATH> filename{};
+	ASSERT_LT(sibling.string().size(), filename.size());
+	const auto check = [&](bool found, const std::string& expected) {
+		std::copy_n(plain.c_str(), plain.size() + 1, filename.data());
+		EXPECT_EQ(pCheckForWorkshopFile(filename.data()), found);
+		EXPECT_STREQ(filename.data(), expected.c_str());
+	};
+	check(false, plain);
+
+	ASSERT_TRUE(fs::create_directory(sibling));
+	check(false, plain);
+	ASSERT_TRUE(fs::remove(sibling));
+
+	std::ofstream candidate(sibling, std::ios::binary);
+	candidate << "test";
+	candidate.close();
+	ASSERT_TRUE(candidate.good());
+	check(true, sibling.string());
+
+	const HANDLE lock = CreateFileW(sibling.c_str(), GENERIC_READ, 0, nullptr,
+		OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	ASSERT_NE(lock, INVALID_HANDLE_VALUE);
+	check(false, plain);
+	EXPECT_TRUE(CloseHandle(lock));
+	check(true, sibling.string());
+
+	ASSERT_TRUE(fs::remove(sibling));
+	check(false, plain);
+}
 
 TEST_F(DBProCoreStringArrayFixture, OversizedPathsDoNotOverflowCoreFilenameBuffers) {
 	// Boundary lengths around _MAX_PATH (260), plus 400 bytes.

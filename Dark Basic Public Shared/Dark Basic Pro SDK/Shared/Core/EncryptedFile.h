@@ -1,7 +1,9 @@
 #ifndef _ENCRYPTEDFILE_H_
 #define _ENCRYPTEDFILE_H_
 
+#ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
+#endif
 
 #include <windows.h>
 #include <cstdio>
@@ -65,6 +67,14 @@ inline bool CheckForWorkshopFile(LPSTR VirtualFilename)
 	}
 	if (written < 0 || static_cast<size_t>(written) >= sizeof(szEncryptedFilename))
 		return false;
+
+	// Most media have no encrypted sibling. A metadata query avoids opening
+	// an absent file through the CRT, including on repeated sound loads.
+	const DWORD attributes = GetFileAttributesA(szEncryptedFilename);
+	if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+		return false;
+
+	// Preserve the readability and sharing checks for an existing candidate.
 	FILE* tempFile = fopen(szEncryptedFilename, "r");
 	if (tempFile)
 	{
