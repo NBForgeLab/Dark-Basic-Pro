@@ -37,8 +37,6 @@ add_subdirectory("${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SD
 add_subdirectory("${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/ConvMDL" "${CMAKE_BINARY_DIR}/plugins/convmdl")
 add_subdirectory("${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/EnhancedMatrix" "${CMAKE_BINARY_DIR}/plugins/enhancedmatrix")
 add_subdirectory("${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/GameFX" "${CMAKE_BINARY_DIR}/plugins/gamefx")
-set(DBP_PHYSICS_BACKEND "ODE" CACHE STRING "Physics plugin backend for DBProODEDebug.dll (ODE or BULLET)")
-set_property(CACHE DBP_PHYSICS_BACKEND PROPERTY STRINGS ODE BULLET)
 if(DBP_PHYSICS_BACKEND STREQUAL "BULLET")
     add_subdirectory("${CMAKE_SOURCE_DIR}/Dark Basic Public Shared/Dark Basic Pro SDK/Shared/Bullet" "${CMAKE_BINARY_DIR}/plugins/bullet")
 else()

@@ -47,6 +47,10 @@ FetchContent_MakeAvailable(spdlog)
 dbp_enable_parallel_msvc(spdlog)
 dbp_enable_sanitizers(spdlog)
 
+# Configure ODE before Zstandard. ODE always defines an uninstall target,
+# whereas Zstandard explicitly defers to an existing one.
+include(cmake/DBPPhysics.cmake)
+
 # Zstandard v1.5.7 fixes a rare long-session corruption issue in 32-bit mode.
 # Pin the signed upstream release commit and build only the static library.
 set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)

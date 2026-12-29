@@ -1,22 +1,5 @@
 project(DBPPluginODE LANGUAGES C CXX)
 
-# Build vendored ODE 0.16 as single-precision static lib matching DBP's x64 CRT.
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(ODE_DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
-set(ODE_WITH_DEMOS OFF CACHE BOOL "" FORCE)
-set(ODE_WITH_TESTS OFF CACHE BOOL "" FORCE)
-set(ODE_WITH_OPCODE ON CACHE BOOL "" FORCE)
-set(ODE_NO_BUILTIN_THREADING_IMPL OFF CACHE BOOL "" FORCE)
-if(NOT TARGET ODE)
-    add_subdirectory("${CMAKE_SOURCE_DIR}/SDK/ODE/ode" "${CMAKE_BINARY_DIR}/external/ode" EXCLUDE_FROM_ALL)
-    # Match the plugin's ASan instrumentation and MSVC STL annotations.
-    dbp_enable_sanitizers(ODE)
-    if(MSVC)
-        # Keep vendored ODE pristine; silence upstream /W4 noise only on the ODE target.
-        target_compile_options(ODE PRIVATE /wd4100 /wd4127 /wd4189 /wd4244 /wd4245 /wd4267 /wd4305 /wd4310 /wd4389 /wd4456 /wd4457 /wd4458 /wd4505 /wd4701 /wd4702 /wd4706 /wd4996)
-    endif()
-endif()
-
 set(ODE_SOURCES
     ODEPhysics.CPP
     ODEDescriptor.cpp

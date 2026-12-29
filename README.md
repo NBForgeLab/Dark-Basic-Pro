@@ -64,34 +64,46 @@ To ensure long-term maintainability and high code quality, legacy monolithic cla
 
 ## 🔨 Building the Project
 
+Initialize the pinned physics dependency once per checkout. The ODE build
+options and CMake policy settings live in `cmake/DBPPhysics.cmake`.
+
+```powershell
+git submodule update --init -- SDK/ODE/ode
+```
+
+For isolated builds alongside FPS Creator, configure with
+`-DDBP_DEPLOY_TO_FPSC=OFF`. Run the Release build and tests before explicitly
+synchronizing the toolchain. Set `DBP_CODEGEN_TRACE=1` for instruction-level
+logging during code generation tests.
+
 ### Available CMake Presets
 
 The project includes pre-configured CMake presets in `CMakePresets.json`:
 
 | Preset Name | Configuration | Purpose |
 | :--- | :--- | :--- |
-| **`windows-x86-debug`** | Debug | Default compatibility baseline with compiler and CTest coverage. |
-| **`windows-x86-release`** | Release | Optimized release build with full runtime compiler. |
-| **`windows-x86-asan`** | Debug | MSVC AddressSanitizer instrumented build (`DBP_ENABLE_ASAN=ON`). |
-| **`windows-x86-ubsan`** | Debug | MSVC UndefinedBehaviorSanitizer instrumented build (`DBP_ENABLE_UBSAN=ON`). |
-| **`windows-x86-coverage`** | Debug | Code coverage instrumented build (`DBP_ENABLE_COVERAGE=ON`). |
-| **`windows-x86-clang-tidy`**| Debug | Static analysis build with `clang-tidy` integration (`DBP_ENABLE_CLANG_TIDY=ON`). |
+| **`windows-x64-debug`** | Debug | Default compatibility baseline with compiler and CTest coverage. |
+| **`windows-x64-release`** | Release | Optimized release build with full runtime compiler. |
+| **`windows-x64-asan`** | Debug | MSVC AddressSanitizer instrumented build (`DBP_ENABLE_ASAN=ON`). |
+| **`windows-x64-ubsan`** | Debug | MSVC UndefinedBehaviorSanitizer instrumented build (`DBP_ENABLE_UBSAN=ON`). |
+| **`windows-x64-coverage`** | Debug | Code coverage instrumented build (`DBP_ENABLE_COVERAGE=ON`). |
+| **`windows-x64-clang-tidy`**| Debug | Static analysis build with `clang-tidy` integration (`DBP_ENABLE_CLANG_TIDY=ON`). |
 
 #### Building with CMake Presets:
 
 ```powershell
 # Configure Debug Preset
-cmake --preset windows-x86-debug
+cmake --preset windows-x64-debug
 
 # Build Targets
-cmake --build --preset windows-x86-debug
+cmake --build --preset windows-x64-debug
 ```
 
 For Release builds:
 
 ```powershell
-cmake --preset windows-x86-release
-cmake --build --preset windows-x86-release
+cmake --preset windows-x64-release
+cmake --build --preset windows-x64-release
 ```
 
 #### Manual Build:
@@ -121,7 +133,7 @@ Executes the C++ unit and integration suite covering AST parsing, IR lowering, t
 ctest -C Debug --output-on-failure
 
 # Or via CMake Test Preset:
-ctest --preset windows-x86-debug
+ctest --preset windows-x64-debug
 
 # Or execute directly:
 .\build\bin\Debug\dbp_tests.exe
@@ -142,14 +154,14 @@ Generate coverage reports or run memory/undefined-behavior sanitizers:
 
 ```powershell
 # AddressSanitizer test run:
-cmake --preset windows-x86-asan
-cmake --build --preset windows-x86-asan
-ctest --preset windows-x86-asan
+cmake --preset windows-x64-asan
+cmake --build --preset windows-x64-asan
+ctest --preset windows-x64-asan
 
 # Coverage report generation:
-cmake --preset windows-x86-coverage
-cmake --build --preset windows-x86-coverage
-ctest --preset windows-x86-coverage
+cmake --preset windows-x64-coverage
+cmake --build --preset windows-x64-coverage
+ctest --preset windows-x64-coverage
 .\scripts\coverage-report.ps1 -OutputFormat json
 ```
 
