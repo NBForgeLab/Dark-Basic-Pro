@@ -1,12 +1,13 @@
 #include "MemoryPE.h"
-#include "VFSHooks.h"
+#include "MemoryPEImage.h"
+#include "MemoryPEKey.h"
 #include "SafeDLLLoading.h"
+#include "VFSHooks.h"
 
 #include <algorithm>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -14,11 +15,12 @@
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 // Named detail namespace avoids collisions when dbp_compiler_lib enables UNITY_BUILD.
-namespace memory_pe_detail {
+namespace dbp::memory_pe::registry_detail {
 
 enum class ModuleState {
     Loading,
@@ -31,15 +33,15 @@ enum class ModuleState {
 struct ModuleEntry {
     std::string key;
     std::string name;
-    BYTE* baseAddress = nullptr;
-    IMAGE_NT_HEADERS* ntHeaders = nullptr;
+    MappedImage image{};
     HMODULE moduleHandle = nullptr;
     ModuleState state = ModuleState::Loading;
     std::thread::id ownerThread{};
+    std::thread::id unloadingThread{};
     std::size_t refCount = 0;
     bool initialized = false;
-    bool exceptionTableRegistered = false;
     std::vector<HMODULE> dependencies;
+    std::vector<HMODULE> backEdgeTargets;
 };
 
 struct AcquireResult {
@@ -57,204 +59,193 @@ std::condition_variable g_loaderCv;
 std::unordered_map<HMODULE, std::shared_ptr<ModuleEntry>> g_memoryModules;
 std::unordered_map<std::string, std::shared_ptr<ModuleEntry>> g_modulesByKey;
 std::vector<HMODULE> g_loadOrder;
+std::unordered_set<std::thread::id> g_freeAllWaiters;
 
-[[nodiscard]] std::string AsciiLower(std::string_view value) {
-    std::string result(value);
-    std::transform(
-        result.begin(),
-        result.end(),
-        result.begin(),
-        [](const unsigned char ch) {
-            if (ch >= 'A' && ch <= 'Z') {
-                return static_cast<char>(ch + ('a' - 'A'));
+void EraseKeyIfMatchingLocked(const std::shared_ptr<ModuleEntry>& entry) {
+    if (entry->key.empty()) {
+        return;
+    }
+    const auto keyIt = g_modulesByKey.find(entry->key);
+    if (keyIt != g_modulesByKey.end() && keyIt->second == entry) {
+        g_modulesByKey.erase(keyIt);
+    }
+}
+
+bool IsVisibleToThreadLocked(
+    const ModuleEntry& entry,
+    const std::thread::id thisThread) noexcept {
+    if (entry.state == ModuleState::Loaded) {
+        return true;
+    }
+    if (entry.state == ModuleState::Loading &&
+        entry.ownerThread == thisThread) {
+        return true;
+    }
+    return false;
+}
+
+void SafeInvokeDllMainDetach(const ModuleEntry& entry) noexcept {
+    if (!entry.initialized ||
+        entry.image.baseAddress == nullptr ||
+        entry.image.ntHeaders == nullptr ||
+        entry.image.ntHeaders->OptionalHeader.AddressOfEntryPoint == 0) {
+        return;
+    }
+    using DllMainFn = BOOL(WINAPI*)(HINSTANCE, DWORD, LPVOID);
+    auto* pDllMain = reinterpret_cast<DllMainFn>(
+        entry.image.baseAddress +
+        entry.image.ntHeaders->OptionalHeader.AddressOfEntryPoint);
+    try {
+        pDllMain(entry.moduleHandle, DLL_PROCESS_DETACH, nullptr);
+    } catch (...) {
+        // Under /EHa this guards both C++ exceptions and SEH faults so
+        // teardown always transitions out of Unloading and never calls std::terminate.
+    }
+}
+
+void SafeInvokeDllMainAttach(
+    const ModuleEntry& entry,
+    bool& outSucceeded) noexcept {
+    outSucceeded = false;
+    if (entry.image.baseAddress == nullptr ||
+        entry.image.ntHeaders == nullptr ||
+        entry.image.ntHeaders->OptionalHeader.AddressOfEntryPoint == 0) {
+        outSucceeded = true;
+        return;
+    }
+    using DllMainFn = BOOL(WINAPI*)(HINSTANCE, DWORD, LPVOID);
+    auto* pDllMain = reinterpret_cast<DllMainFn>(
+        entry.image.baseAddress +
+        entry.image.ntHeaders->OptionalHeader.AddressOfEntryPoint);
+    try {
+        outSucceeded =
+            pDllMain(entry.moduleHandle, DLL_PROCESS_ATTACH, nullptr) != FALSE;
+    } catch (...) {
+        outSucceeded = false;
+    }
+}
+
+void CollectReachableHandlesLocked(
+    const std::vector<std::shared_ptr<ModuleEntry>>& roots,
+    std::unordered_set<HMODULE>& outHandles) {
+    std::vector<HMODULE> stack;
+    for (const auto& root : roots) {
+        if (root->moduleHandle != nullptr &&
+            outHandles.insert(root->moduleHandle).second) {
+            stack.push_back(root->moduleHandle);
+        }
+        for (const HMODULE dep : root->dependencies) {
+            if (dep != nullptr && outHandles.insert(dep).second) {
+                stack.push_back(dep);
             }
-            return static_cast<char>(ch);
-        });
-    return result;
+        }
+        for (const HMODULE target : root->backEdgeTargets) {
+            if (target != nullptr && outHandles.insert(target).second) {
+                stack.push_back(target);
+            }
+        }
+    }
+
+    while (!stack.empty()) {
+        const HMODULE current = stack.back();
+        stack.pop_back();
+        const auto it = g_memoryModules.find(current);
+        if (it == g_memoryModules.end()) {
+            continue;
+        }
+        for (const HMODULE dep : it->second->dependencies) {
+            if (dep != nullptr && outHandles.insert(dep).second) {
+                stack.push_back(dep);
+            }
+        }
+        for (const HMODULE target : it->second->backEdgeTargets) {
+            if (target != nullptr && outHandles.insert(target).second) {
+                stack.push_back(target);
+            }
+        }
+    }
 }
 
-[[nodiscard]] bool IsAllAscii(std::string_view value) {
-    return std::all_of(
-        value.begin(),
-        value.end(),
-        [](const unsigned char ch) { return ch < 0x80U; });
-}
-
-[[nodiscard]] std::string CanonicalModuleKey(std::string_view name) {
-    const auto sep = name.find_last_of("\\/");
-    const std::string_view basename =
-        sep == std::string_view::npos ? name : name.substr(sep + 1);
-    if (basename.empty() || basename == "." || basename == "..") {
-        return {};
-    }
-    if (IsAllAscii(basename)) {
-        return AsciiLower(basename);
-    }
-    if (basename.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)())) {
-        return AsciiLower(basename);
+std::vector<std::shared_ptr<ModuleEntry>> CollectUnreachableLoadedBatchLocked(
+    const HMODULE preferredFirst,
+    const std::thread::id thisThread) {
+    // Compute incoming owning dependency counts across all currently Loaded/Loading modules.
+    std::unordered_map<HMODULE, std::size_t> ownedInDegree;
+    std::vector<std::shared_ptr<ModuleEntry>> liveRoots;
+    for (const auto& [handle, entry] : g_memoryModules) {
+        (void)handle;
+        if (entry->state == ModuleState::Loaded ||
+            entry->state == ModuleState::Loading) {
+            for (const HMODULE dep : entry->dependencies) {
+                ++ownedInDegree[dep];
+            }
+        }
     }
 
-    const int inputLen = static_cast<int>(basename.size());
-    const int wideLen = MultiByteToWideChar(
-        CP_UTF8, MB_ERR_INVALID_CHARS, basename.data(), inputLen, nullptr, 0);
-    if (wideLen <= 0) {
-        return AsciiLower(basename);
-    }
-    std::wstring wide(static_cast<std::size_t>(wideLen), L'\0');
-    if (MultiByteToWideChar(
-            CP_UTF8,
-            MB_ERR_INVALID_CHARS,
-            basename.data(),
-            inputLen,
-            wide.data(),
-            wideLen) != wideLen) {
-        return AsciiLower(basename);
-    }
-
-    const int nfcLen = NormalizeString(
-        NormalizationC, wide.data(), wideLen, nullptr, 0);
-    if (nfcLen <= 0) {
-        return AsciiLower(basename);
-    }
-    std::wstring nfc(static_cast<std::size_t>(nfcLen), L'\0');
-    const int nfcWritten = NormalizeString(
-        NormalizationC, wide.data(), wideLen, nfc.data(), nfcLen);
-    if (nfcWritten <= 0 || nfcWritten > nfcLen) {
-        return AsciiLower(basename);
-    }
-    nfc.resize(static_cast<std::size_t>(nfcWritten));
-
-    const int lowerLen = LCMapStringEx(
-        LOCALE_NAME_INVARIANT,
-        LCMAP_LOWERCASE,
-        nfc.data(),
-        static_cast<int>(nfc.size()),
-        nullptr,
-        0,
-        nullptr,
-        nullptr,
-        0);
-    if (lowerLen <= 0) {
-        return AsciiLower(basename);
-    }
-    std::wstring lowered(static_cast<std::size_t>(lowerLen), L'\0');
-    if (LCMapStringEx(
-            LOCALE_NAME_INVARIANT,
-            LCMAP_LOWERCASE,
-            nfc.data(),
-            static_cast<int>(nfc.size()),
-            lowered.data(),
-            lowerLen,
-            nullptr,
-            nullptr,
-            0) != lowerLen) {
-        return AsciiLower(basename);
+    for (const auto& [handle, entry] : g_memoryModules) {
+        (void)handle;
+        if (entry->state == ModuleState::Loading) {
+            liveRoots.push_back(entry);
+            continue;
+        }
+        if (entry->state == ModuleState::Loaded) {
+            const auto inIt = ownedInDegree.find(entry->moduleHandle);
+            const std::size_t incoming =
+                inIt != ownedInDegree.end() ? inIt->second : 0;
+            if (entry->refCount > incoming) {
+                liveRoots.push_back(entry);
+            }
+        }
     }
 
-    const int utf8Len = WideCharToMultiByte(
-        CP_UTF8,
-        WC_ERR_INVALID_CHARS,
-        lowered.data(),
-        lowerLen,
-        nullptr,
-        0,
-        nullptr,
-        nullptr);
-    if (utf8Len <= 0) {
-        return AsciiLower(basename);
-    }
-    std::string utf8(static_cast<std::size_t>(utf8Len), '\0');
-    if (WideCharToMultiByte(
-            CP_UTF8,
-            WC_ERR_INVALID_CHARS,
-            lowered.data(),
-            lowerLen,
-            utf8.data(),
-            utf8Len,
-            nullptr,
-            nullptr) != utf8Len) {
-        return AsciiLower(basename);
-    }
-    return utf8;
-}
+    std::unordered_set<HMODULE> reachable;
+    CollectReachableHandlesLocked(liveRoots, reachable);
 
-[[nodiscard]] const IMAGE_NT_HEADERS* ValidatePeHeaders(
-    const char* data,
-    std::size_t size) {
-    if (data == nullptr || size < sizeof(IMAGE_DOS_HEADER)) {
-        return nullptr;
+    std::vector<std::shared_ptr<ModuleEntry>> deadBatch;
+    auto tryAddDead = [&](const std::shared_ptr<ModuleEntry>& entry) {
+        if (entry->state == ModuleState::Loaded &&
+            reachable.find(entry->moduleHandle) == reachable.end()) {
+            entry->state = ModuleState::Unloading;
+            entry->unloadingThread = thisThread;
+            EraseKeyIfMatchingLocked(entry);
+            deadBatch.push_back(entry);
+        }
+    };
+
+    if (preferredFirst != nullptr) {
+        const auto prefIt = g_memoryModules.find(preferredFirst);
+        if (prefIt != g_memoryModules.end()) {
+            tryAddDead(prefIt->second);
+        }
+    }
+    for (auto it = g_loadOrder.rbegin(); it != g_loadOrder.rend(); ++it) {
+        const auto modIt = g_memoryModules.find(*it);
+        if (modIt != g_memoryModules.end()) {
+            tryAddDead(modIt->second);
+        }
+    }
+    for (const auto& [handle, entry] : g_memoryModules) {
+        (void)handle;
+        tryAddDead(entry);
     }
 
-    const auto* dosHeader = reinterpret_cast<const IMAGE_DOS_HEADER*>(data);
-    if (dosHeader->e_magic != IMAGE_DOS_SIGNATURE) {
-        return nullptr;
+    // Decrement owning dependency counts immediately upon transitioning dead entries
+    // from Loaded -> Unloading so remaining live modules keep exact refCounts.
+    for (const auto& dead : deadBatch) {
+        for (const HMODULE dep : dead->dependencies) {
+            const auto depIt = g_memoryModules.find(dep);
+            if (depIt != g_memoryModules.end() && depIt->second->refCount > 0) {
+                --depIt->second->refCount;
+            }
+        }
     }
-    if (dosHeader->e_lfanew < 0 ||
-        static_cast<std::size_t>(dosHeader->e_lfanew) >
-            size - sizeof(IMAGE_NT_HEADERS)) {
-        return nullptr;
-    }
-
-    const auto* ntHeaders = reinterpret_cast<const IMAGE_NT_HEADERS*>(
-        data + dosHeader->e_lfanew);
-    if (ntHeaders->Signature != IMAGE_NT_SIGNATURE) {
-        return nullptr;
-    }
-
-    // Native x64 loader: only 64-bit PE images are mappable.
-    if (ntHeaders->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-        ntHeaders->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
-        return nullptr;
-    }
-
-    if (ntHeaders->OptionalHeader.SizeOfImage == 0) {
-        return nullptr;
-    }
-    if (ntHeaders->OptionalHeader.SizeOfHeaders > size) {
-        return nullptr;
-    }
-    if (ntHeaders->OptionalHeader.SizeOfHeaders <
-        sizeof(IMAGE_DOS_HEADER) + sizeof(IMAGE_NT_HEADERS)) {
-        return nullptr;
-    }
-    if (ntHeaders->FileHeader.NumberOfSections > 96) {
-        return nullptr;
-    }
-
-    const std::size_t sectionTableOffset =
-        static_cast<std::size_t>(dosHeader->e_lfanew) +
-        sizeof(IMAGE_NT_HEADERS);
-    const std::size_t sectionTableSize =
-        static_cast<std::size_t>(ntHeaders->FileHeader.NumberOfSections) *
-        sizeof(IMAGE_SECTION_HEADER);
-    if (sectionTableOffset > ntHeaders->OptionalHeader.SizeOfHeaders ||
-        sectionTableSize >
-            ntHeaders->OptionalHeader.SizeOfHeaders - sectionTableOffset) {
-        return nullptr;
-    }
-    return ntHeaders;
-}
-
-[[nodiscard]] PRUNTIME_FUNCTION GetRegisteredFunctionTableLocked(
-    ModuleEntry& entry) {
-#ifdef _WIN64
-    if (!entry.exceptionTableRegistered || entry.ntHeaders == nullptr) {
-        return nullptr;
-    }
-    const auto& exceptionDir =
-        entry.ntHeaders->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
-    entry.exceptionTableRegistered = false;
-    return reinterpret_cast<PRUNTIME_FUNCTION>(
-        entry.baseAddress + exceptionDir.VirtualAddress);
-#else
-    (void)entry;
-    return nullptr;
-#endif
+    return deadBatch;
 }
 
 void ReleaseModulesIterative(std::vector<HMODULE> worklist) {
+    const auto thisThread = std::this_thread::get_id();
     while (!worklist.empty()) {
-        std::shared_ptr<ModuleEntry> toUnload;
+        std::vector<std::shared_ptr<ModuleEntry>> deadBatch;
         {
             std::lock_guard lock(g_loaderMutex);
             const HMODULE handle = worklist.back();
@@ -271,60 +262,41 @@ void ReleaseModulesIterative(std::vector<HMODULE> worklist) {
             if (entry->refCount > 0) {
                 --entry->refCount;
             }
-            if (entry->refCount > 0) {
-                continue;
+            deadBatch = CollectUnreachableLoadedBatchLocked(handle, thisThread);
+        }
+
+        if (!deadBatch.empty()) {
+            // Phase 1: detach all dead modules while all images in batch stay mapped.
+            for (const auto& entry : deadBatch) {
+                SafeInvokeDllMainDetach(*entry);
             }
 
-            entry->state = ModuleState::Unloading;
-            if (!entry->key.empty()) {
-                const auto keyIt = g_modulesByKey.find(entry->key);
-                if (keyIt != g_modulesByKey.end() && keyIt->second == entry) {
-                    g_modulesByKey.erase(keyIt);
+            struct FreedImage {
+                BYTE* baseAddress = nullptr;
+                PRUNTIME_FUNCTION functionTable = nullptr;
+            };
+            std::vector<FreedImage> toFree;
+            toFree.reserve(deadBatch.size());
+            {
+                std::lock_guard lock(g_loaderMutex);
+                for (const auto& entry : deadBatch) {
+                    g_memoryModules.erase(entry->moduleHandle);
+                    std::erase(g_loadOrder, entry->moduleHandle);
+                    entry->dependencies.clear();
+                    entry->backEdgeTargets.clear();
+                    toFree.push_back({
+                        entry->image.baseAddress,
+                        TakeRegisteredFunctionTable(entry->image),
+                    });
+                    entry->image.baseAddress = nullptr;
+                    entry->image.ntHeaders = nullptr;
+                    entry->state = ModuleState::Unloaded;
                 }
             }
-            toUnload = entry;
-        }
-
-        // Detach outside g_loaderMutex so DllMain may safely inspect or load modules.
-        if (toUnload->initialized &&
-            toUnload->ntHeaders != nullptr &&
-            toUnload->ntHeaders->OptionalHeader.AddressOfEntryPoint != 0) {
-            using DllMainFn = BOOL(WINAPI*)(HINSTANCE, DWORD, LPVOID);
-            auto* pDllMain = reinterpret_cast<DllMainFn>(
-                toUnload->baseAddress +
-                toUnload->ntHeaders->OptionalHeader.AddressOfEntryPoint);
-            pDllMain(toUnload->moduleHandle, DLL_PROCESS_DETACH, nullptr);
-        }
-
-        std::vector<HMODULE> deps;
-        BYTE* baseToFree = nullptr;
-        PRUNTIME_FUNCTION funcTableToDelete = nullptr;
-        {
-            std::lock_guard lock(g_loaderMutex);
-            g_memoryModules.erase(toUnload->moduleHandle);
-            std::erase(g_loadOrder, toUnload->moduleHandle);
-            deps = std::move(toUnload->dependencies);
-            toUnload->dependencies.clear();
-            funcTableToDelete = GetRegisteredFunctionTableLocked(*toUnload);
-            baseToFree = toUnload->baseAddress;
-            toUnload->baseAddress = nullptr;
-            toUnload->ntHeaders = nullptr;
-            toUnload->state = ModuleState::Unloaded;
-        }
-
-#ifdef _WIN64
-        if (funcTableToDelete != nullptr) {
-            RtlDeleteFunctionTable(funcTableToDelete);
-        }
-#endif
-        if (baseToFree != nullptr) {
-            VirtualFree(baseToFree, 0, MEM_RELEASE);
-        }
-        g_loaderCv.notify_all();
-
-        // Push in forward order so pop_back() releases dependencies in reverse order.
-        for (const HMODULE dep : deps) {
-            worklist.push_back(dep);
+            for (const auto& item : toFree) {
+                ReleaseImageResources(item.baseAddress, item.functionTable);
+            }
+            g_loaderCv.notify_all();
         }
     }
 }
@@ -341,16 +313,24 @@ public:
         Rollback();
     }
 
-    std::vector<HMODULE>& Dependencies() noexcept {
-        return dependencies_;
+    [[nodiscard]] const std::shared_ptr<ModuleEntry>& Entry() const noexcept {
+        return entry_;
+    }
+
+    void AddOwnedDependency(const HMODULE dep) {
+        std::lock_guard lock(g_loaderMutex);
+        entry_->dependencies.push_back(dep);
+    }
+
+    void AddBackEdgeTarget(const HMODULE target) {
+        std::lock_guard lock(g_loaderMutex);
+        entry_->backEdgeTargets.push_back(target);
     }
 
     void Commit(const bool initialized) {
         {
             std::lock_guard lock(g_loaderMutex);
             entry_->initialized = initialized;
-            entry_->dependencies = std::move(dependencies_);
-            dependencies_.clear();
             entry_->state = ModuleState::Loaded;
             g_loadOrder.push_back(entry_->moduleHandle);
         }
@@ -363,18 +343,30 @@ private:
         if (committed_ || !entry_) {
             return;
         }
-        BYTE* baseToFree = nullptr;
-        PRUNTIME_FUNCTION funcTableToDelete = nullptr;
-        std::vector<HMODULE> depsToRelease = std::move(dependencies_);
-        dependencies_.clear();
+        std::vector<HMODULE> depsToRelease;
         {
             std::lock_guard lock(g_loaderMutex);
-            if (!entry_->key.empty()) {
-                const auto keyIt = g_modulesByKey.find(entry_->key);
-                if (keyIt != g_modulesByKey.end() && keyIt->second == entry_) {
-                    g_modulesByKey.erase(keyIt);
-                }
-            }
+            EraseKeyIfMatchingLocked(entry_);
+            depsToRelease = std::move(entry_->dependencies);
+            entry_->dependencies.clear();
+            entry_->backEdgeTargets.clear();
+            // Transition to Failed and notify immediately so waiting callers abort
+            // without stalling, while keeping entry_ in g_memoryModules until
+            // dependencies finish detaching.
+            entry_->state = ModuleState::Failed;
+        }
+        g_loaderCv.notify_all();
+
+        if (!depsToRelease.empty()) {
+            // Detach dependencies in reverse order while the failed module stays mapped.
+            std::reverse(depsToRelease.begin(), depsToRelease.end());
+            ReleaseModulesIterative(std::move(depsToRelease));
+        }
+
+        BYTE* baseToFree = nullptr;
+        PRUNTIME_FUNCTION funcTableToDelete = nullptr;
+        {
+            std::lock_guard lock(g_loaderMutex);
             if (entry_->moduleHandle != nullptr) {
                 const auto modIt = g_memoryModules.find(entry_->moduleHandle);
                 if (modIt != g_memoryModules.end() && modIt->second == entry_) {
@@ -382,30 +374,18 @@ private:
                 }
                 std::erase(g_loadOrder, entry_->moduleHandle);
             }
-            funcTableToDelete = GetRegisteredFunctionTableLocked(*entry_);
-            baseToFree = entry_->baseAddress;
-            entry_->baseAddress = nullptr;
-            entry_->ntHeaders = nullptr;
+            funcTableToDelete = TakeRegisteredFunctionTable(entry_->image);
+            baseToFree = entry_->image.baseAddress;
+            entry_->image.baseAddress = nullptr;
+            entry_->image.ntHeaders = nullptr;
             entry_->moduleHandle = nullptr;
-            entry_->state = ModuleState::Failed;
         }
 
-#ifdef _WIN64
-        if (funcTableToDelete != nullptr) {
-            RtlDeleteFunctionTable(funcTableToDelete);
-        }
-#endif
-        if (baseToFree != nullptr) {
-            VirtualFree(baseToFree, 0, MEM_RELEASE);
-        }
-        if (!depsToRelease.empty()) {
-            ReleaseModulesIterative(std::move(depsToRelease));
-        }
+        ReleaseImageResources(baseToFree, funcTableToDelete);
         g_loaderCv.notify_all();
     }
 
     std::shared_ptr<ModuleEntry> entry_;
-    std::vector<HMODULE> dependencies_;
     bool committed_ = false;
 };
 
@@ -471,9 +451,7 @@ private:
     }
     std::unique_lock lock(g_loaderMutex);
     bool failedWait = false;
-    const bool joined =
-        TryJoinExistingLocked(lock, key, outResult, failedWait);
-    if (joined) {
+    if (TryJoinExistingLocked(lock, key, outResult, failedWait)) {
         return true;
     }
     if (failedWait) {
@@ -512,307 +490,66 @@ private:
 
 AcquireResult AcquireFromVFS(std::string_view filename);
 
+HMODULE ResolveImportModuleCallback(std::string_view dllName, void* context) {
+    auto* guard = static_cast<ReservationGuard*>(context);
+    const AcquireResult vfsImport = AcquireFromVFS(dllName);
+    if (vfsImport.module != nullptr) {
+        if (vfsImport.ownsReference) {
+            guard->AddOwnedDependency(vfsImport.module);
+        } else {
+            guard->AddBackEdgeTarget(vfsImport.module);
+        }
+        return vfsImport.module;
+    }
+    const std::string nullTerminated(dllName);
+    return dbp::dll::LoadApplicationDLLA(nullTerminated.c_str());
+}
+
 [[nodiscard]] bool MapAndInitializeReserved(
     const std::shared_ptr<ModuleEntry>& entry,
     const char* data,
     std::size_t size,
     ReservationGuard& guard) {
-    if (ValidatePeHeaders(data, size) == nullptr) {
+    MappedImage mapped;
+    if (!MapImageSectionsAndRelocations(data, size, mapped)) {
         return false;
     }
 
-    const auto* dosHeader = reinterpret_cast<const IMAGE_DOS_HEADER*>(data);
-    const auto* ntHeaders = reinterpret_cast<const IMAGE_NT_HEADERS*>(
-        data + dosHeader->e_lfanew);
-
-    BYTE* baseAddress = static_cast<BYTE*>(VirtualAlloc(
-        nullptr,
-        ntHeaders->OptionalHeader.SizeOfImage,
-        MEM_COMMIT | MEM_RESERVE,
-        PAGE_READWRITE));
-    if (baseAddress == nullptr) {
-        return false;
-    }
-
-    // Store mapping on entry before importing so ReservationGuard owns VirtualFree.
-    entry->baseAddress = baseAddress;
-    std::memcpy(baseAddress, data, ntHeaders->OptionalHeader.SizeOfHeaders);
-
-    auto* destNtHeaders = reinterpret_cast<IMAGE_NT_HEADERS*>(
-        baseAddress + dosHeader->e_lfanew);
-    entry->ntHeaders = destNtHeaders;
-    entry->moduleHandle = reinterpret_cast<HMODULE>(baseAddress);
-
-    const DWORD imageSize = destNtHeaders->OptionalHeader.SizeOfImage;
-
-    // Copy sections
-    IMAGE_SECTION_HEADER* section = IMAGE_FIRST_SECTION(destNtHeaders);
-    for (WORD i = 0; i < destNtHeaders->FileHeader.NumberOfSections; ++i, ++section) {
-        if (section->SizeOfRawData == 0) {
-            continue;
-        }
-        if (section->PointerToRawData > size ||
-            section->SizeOfRawData > size - section->PointerToRawData) {
-            return false;
-        }
-        if (section->VirtualAddress > imageSize ||
-            section->SizeOfRawData > imageSize - section->VirtualAddress) {
-            return false;
-        }
-        std::memcpy(
-            baseAddress + section->VirtualAddress,
-            data + section->PointerToRawData,
-            section->SizeOfRawData);
-    }
-
-    // Apply base relocations
-    const auto& relocDir =
-        destNtHeaders->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
-    if (relocDir.Size > 0) {
-        if (relocDir.VirtualAddress > imageSize ||
-            relocDir.Size > imageSize - relocDir.VirtualAddress) {
-            return false;
-        }
-        const auto delta = static_cast<std::uintptr_t>(
-            reinterpret_cast<std::uintptr_t>(baseAddress) -
-            static_cast<std::uintptr_t>(destNtHeaders->OptionalHeader.ImageBase));
-        if (delta != 0) {
-            auto* reloc = reinterpret_cast<IMAGE_BASE_RELOCATION*>(
-                baseAddress + relocDir.VirtualAddress);
-            std::size_t parsedBytes = 0;
-            while (parsedBytes + sizeof(IMAGE_BASE_RELOCATION) <= relocDir.Size &&
-                   reloc->VirtualAddress != 0) {
-                const DWORD sizeOfBlock = reloc->SizeOfBlock;
-                if (sizeOfBlock < sizeof(IMAGE_BASE_RELOCATION) ||
-                    sizeOfBlock > relocDir.Size - parsedBytes) {
-                    return false;
-                }
-                const auto* relInfo = reinterpret_cast<const WORD*>(
-                    reinterpret_cast<const BYTE*>(reloc) +
-                    sizeof(IMAGE_BASE_RELOCATION));
-                const DWORD count =
-                    (sizeOfBlock - sizeof(IMAGE_BASE_RELOCATION)) / sizeof(WORD);
-                for (DWORD i = 0; i < count; ++i) {
-                    const WORD type = static_cast<WORD>(relInfo[i] >> 12);
-                    const WORD offset = static_cast<WORD>(relInfo[i] & 0x0FFFU);
-                    if (type == IMAGE_REL_BASED_HIGHLOW) {
-                        const DWORD rva = reloc->VirtualAddress + offset;
-                        if (rva > imageSize || imageSize - rva < sizeof(DWORD)) {
-                            return false;
-                        }
-                        auto* patchAddr = reinterpret_cast<DWORD*>(baseAddress + rva);
-                        *patchAddr += static_cast<DWORD>(delta);
-                    } else if (type == IMAGE_REL_BASED_DIR64) {
-                        const DWORD rva = reloc->VirtualAddress + offset;
-                        if (rva > imageSize || imageSize - rva < sizeof(std::uintptr_t)) {
-                            return false;
-                        }
-                        auto* patchAddr = reinterpret_cast<std::uintptr_t*>(baseAddress + rva);
-                        *patchAddr += delta;
-                    }
-                }
-                parsedBytes += sizeOfBlock;
-                reloc = reinterpret_cast<IMAGE_BASE_RELOCATION*>(
-                    reinterpret_cast<BYTE*>(reloc) + sizeOfBlock);
-            }
-        }
-    }
-
-    // Publish handle before resolving imports so same-thread cycles can resolve exports.
+    // Publish handle before resolving imports so ReservationGuard owns cleanup
+    // and same-thread circular imports can inspect exports.
     {
         std::lock_guard lock(g_loaderMutex);
+        entry->image = mapped;
+        entry->moduleHandle = reinterpret_cast<HMODULE>(mapped.baseAddress);
         g_memoryModules.emplace(entry->moduleHandle, entry);
     }
 
-    // Resolve imports
-    const auto& importDir =
-        destNtHeaders->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (importDir.Size > 0) {
-        if (importDir.VirtualAddress > imageSize ||
-            importDir.Size > imageSize - importDir.VirtualAddress) {
+    const ImportCallbacks callbacks{
+        &ResolveImportModuleCallback,
+        &MemoryPE::IsMemoryModule,
+        &MemoryPE::GetProcAddress,
+        &guard,
+    };
+    if (!ResolveImageImports(entry->image, callbacks)) {
+        return false;
+    }
+    if (!ApplyImageSectionProtections(entry->image)) {
+        return false;
+    }
+
+    const auto* exceptionDir = GetImageDataDirectory(
+        entry->image.ntHeaders, IMAGE_DIRECTORY_ENTRY_EXCEPTION);
+    if (exceptionDir != nullptr && exceptionDir->Size > 0) {
+        const DWORD imageSize = entry->image.ntHeaders->OptionalHeader.SizeOfImage;
+        if (exceptionDir->VirtualAddress != 0 &&
+            (exceptionDir->VirtualAddress > imageSize ||
+             exceptionDir->Size > imageSize - exceptionDir->VirtualAddress)) {
             return false;
         }
-        auto* importDesc = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(
-            baseAddress + importDir.VirtualAddress);
-        std::size_t parsedDescBytes = 0;
-        while (parsedDescBytes + sizeof(IMAGE_IMPORT_DESCRIPTOR) <= importDir.Size &&
-               importDesc->Name != 0) {
-            if (importDesc->Name >= imageSize) {
-                return false;
-            }
-            const char* dllName = reinterpret_cast<const char*>(
-                baseAddress + importDesc->Name);
-            const std::size_t maxDllNameLen = imageSize - importDesc->Name;
-            std::size_t dllNameLen = 0;
-            while (dllNameLen < maxDllNameLen && dllName[dllNameLen] != '\0') {
-                ++dllNameLen;
-            }
-            if (dllNameLen == maxDllNameLen) {
-                return false;
-            }
-
-            const AcquireResult vfsImport = AcquireFromVFS(
-                std::string_view(dllName, dllNameLen));
-            HMODULE hImport = vfsImport.module;
-            if (vfsImport.ownsReference) {
-                guard.Dependencies().push_back(hImport);
-            }
-            if (hImport == nullptr) {
-                hImport = dbp::dll::LoadApplicationDLLA(dllName);
-            }
-            if (hImport == nullptr) {
-                return false;
-            }
-
-            if (importDesc->FirstThunk >= imageSize) {
-                return false;
-            }
-            auto* thunk = reinterpret_cast<IMAGE_THUNK_DATA*>(
-                baseAddress + importDesc->FirstThunk);
-            const DWORD origRva = importDesc->OriginalFirstThunk != 0
-                ? importDesc->OriginalFirstThunk
-                : importDesc->FirstThunk;
-            if (origRva >= imageSize) {
-                return false;
-            }
-            auto* origThunk = reinterpret_cast<IMAGE_THUNK_DATA*>(
-                baseAddress + origRva);
-
-            const bool importIsMemoryModule = MemoryPE::IsMemoryModule(hImport);
-            while (origThunk->u1.AddressOfData != 0) {
-                FARPROC proc = nullptr;
-                if (IMAGE_SNAP_BY_ORDINAL(origThunk->u1.Ordinal)) {
-                    const auto ordinal = reinterpret_cast<LPCSTR>(
-                        IMAGE_ORDINAL(origThunk->u1.Ordinal));
-                    proc = importIsMemoryModule
-                        ? MemoryPE::GetProcAddress(hImport, ordinal)
-                        : ::GetProcAddress(hImport, ordinal);
-                } else {
-                    if (origThunk->u1.AddressOfData >= imageSize) {
-                        return false;
-                    }
-                    const auto* importName = reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(
-                        baseAddress + origThunk->u1.AddressOfData);
-                    const char* funcName = reinterpret_cast<const char*>(importName->Name);
-
-                    // IAT Redirection / Hook Interception for memory loaded modules
-                    if (std::strcmp(funcName, "CreateFileW") == 0) {
-                        proc = reinterpret_cast<FARPROC>(Hook_CreateFileW);
-                    } else if (std::strcmp(funcName, "CreateFileA") == 0) {
-                        proc = reinterpret_cast<FARPROC>(Hook_CreateFileA);
-                    } else if (std::strcmp(funcName, "ReadFile") == 0) {
-                        proc = reinterpret_cast<FARPROC>(Hook_ReadFile);
-                    } else if (std::strcmp(funcName, "GetFileSize") == 0) {
-                        proc = reinterpret_cast<FARPROC>(Hook_GetFileSize);
-                    } else if (std::strcmp(funcName, "SetFilePointer") == 0) {
-                        proc = reinterpret_cast<FARPROC>(Hook_SetFilePointer);
-                    } else if (std::strcmp(funcName, "SetFilePointerEx") == 0) {
-                        proc = reinterpret_cast<FARPROC>(Hook_SetFilePointerEx);
-                    } else if (std::strcmp(funcName, "CloseHandle") == 0) {
-                        proc = reinterpret_cast<FARPROC>(Hook_CloseHandle);
-                    } else if (std::strcmp(funcName, "GetProcAddress") == 0) {
-                        proc = reinterpret_cast<FARPROC>(Hook_GetProcAddress);
-                    } else if (std::strcmp(funcName, "LoadLibraryA") == 0) {
-                        proc = reinterpret_cast<FARPROC>(Hook_LoadLibraryA);
-                    } else if (std::strcmp(funcName, "LoadLibraryW") == 0) {
-                        proc = reinterpret_cast<FARPROC>(Hook_LoadLibraryW);
-                    }
-
-                    if (proc == nullptr) {
-                        proc = importIsMemoryModule
-                            ? MemoryPE::GetProcAddress(hImport, funcName)
-                            : ::GetProcAddress(hImport, funcName);
-                    }
-                }
-
-                if (proc == nullptr) {
-                    return false;
-                }
-
-                thunk->u1.Function = reinterpret_cast<DWORD_PTR>(proc);
-                ++thunk;
-                ++origThunk;
-            }
-            ++importDesc;
-            parsedDescBytes += sizeof(IMAGE_IMPORT_DESCRIPTOR);
-        }
+        const bool registered = TryRegisterImageExceptionTable(entry->image);
+        std::lock_guard lock(g_loaderMutex);
+        entry->image.exceptionTableRegistered = registered;
     }
-
-    // Apply dynamic section permissions (W^X & DEP protection)
-    {
-        DWORD oldProtect = 0;
-        VirtualProtect(
-            baseAddress,
-            destNtHeaders->OptionalHeader.SizeOfHeaders,
-            PAGE_READONLY,
-            &oldProtect);
-
-        IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(destNtHeaders);
-        for (WORD i = 0; i < destNtHeaders->FileHeader.NumberOfSections; ++i, ++sec) {
-            const DWORD mappedSize = (std::max)(
-                sec->Misc.VirtualSize, sec->SizeOfRawData);
-            if (mappedSize == 0U) {
-                continue;
-            }
-            if (sec->VirtualAddress > imageSize ||
-                mappedSize > imageSize - sec->VirtualAddress) {
-                return false;
-            }
-
-            DWORD protect = PAGE_NOACCESS;
-            const bool isExecutable = (sec->Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0;
-            const bool isReadable = (sec->Characteristics & IMAGE_SCN_MEM_READ) != 0;
-            const bool isWritable = (sec->Characteristics & IMAGE_SCN_MEM_WRITE) != 0;
-
-            if (isExecutable) {
-                if (isWritable) {
-                    protect = PAGE_EXECUTE_READWRITE;
-                } else if (isReadable) {
-                    protect = PAGE_EXECUTE_READ;
-                } else {
-                    protect = PAGE_EXECUTE;
-                }
-            } else {
-                if (isWritable) {
-                    protect = PAGE_READWRITE;
-                } else if (isReadable) {
-                    protect = PAGE_READONLY;
-                } else {
-                    protect = PAGE_NOACCESS;
-                }
-            }
-
-            if (!VirtualProtect(
-                    baseAddress + sec->VirtualAddress,
-                    mappedSize,
-                    protect,
-                    &oldProtect)) {
-                return false;
-            }
-        }
-    }
-
-#ifdef _WIN64
-    const auto& exceptionDir =
-        destNtHeaders->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
-    if (exceptionDir.Size > 0 && exceptionDir.VirtualAddress != 0) {
-        if (exceptionDir.VirtualAddress > imageSize ||
-            exceptionDir.Size > imageSize - exceptionDir.VirtualAddress) {
-            return false;
-        }
-        const DWORD entryCount = exceptionDir.Size / sizeof(RUNTIME_FUNCTION);
-        if (entryCount > 0) {
-            auto* pFunctionTable = reinterpret_cast<PRUNTIME_FUNCTION>(
-                baseAddress + exceptionDir.VirtualAddress);
-            const BOOLEAN added = RtlAddFunctionTable(
-                pFunctionTable,
-                entryCount,
-                reinterpret_cast<DWORD64>(baseAddress));
-            std::lock_guard lock(g_loaderMutex);
-            entry->exceptionTableRegistered = (added != FALSE);
-        }
-    }
-#endif
 
     char dbgBuf[512];
     std::snprintf(
@@ -820,23 +557,19 @@ AcquireResult AcquireFromVFS(std::string_view filename);
         sizeof(dbgBuf),
         "[MemoryPE] Loaded module '%s' at %p (Entry=%x, Size=%x)\n",
         entry->name.c_str(),
-        baseAddress,
-        destNtHeaders->OptionalHeader.AddressOfEntryPoint,
-        destNtHeaders->OptionalHeader.SizeOfImage);
+        entry->image.baseAddress,
+        entry->image.ntHeaders->OptionalHeader.AddressOfEntryPoint,
+        entry->image.ntHeaders->OptionalHeader.SizeOfImage);
     OutputDebugStringA(dbgBuf);
 
     // Invoke DllMain without holding g_loaderMutex to avoid re-entrancy deadlocks.
-    bool initialized = false;
-    if (destNtHeaders->OptionalHeader.AddressOfEntryPoint != 0) {
-        using DllMainFn = BOOL(WINAPI*)(HINSTANCE, DWORD, LPVOID);
-        auto* pDllMain = reinterpret_cast<DllMainFn>(
-            baseAddress + destNtHeaders->OptionalHeader.AddressOfEntryPoint);
-        if (!pDllMain(entry->moduleHandle, DLL_PROCESS_ATTACH, nullptr)) {
-            return false;
-        }
-        initialized = true;
+    bool attachSucceeded = false;
+    SafeInvokeDllMainAttach(*entry, attachSucceeded);
+    if (!attachSucceeded) {
+        return false;
     }
-
+    const bool initialized =
+        entry->image.ntHeaders->OptionalHeader.AddressOfEntryPoint != 0;
     guard.Commit(initialized);
     return true;
 }
@@ -891,7 +624,7 @@ AcquireResult AcquireFromMemory(
     const char* data,
     std::size_t size,
     std::string_view name) {
-    if (data == nullptr || size < sizeof(IMAGE_DOS_HEADER)) {
+    if (ValidatePeHeaders(data, size) == nullptr) {
         return {};
     }
 
@@ -899,10 +632,6 @@ AcquireResult AcquireFromMemory(
     AcquireResult existing;
     if (TryCheckExisting(key, existing)) {
         return existing;
-    }
-
-    if (ValidatePeHeaders(data, size) == nullptr) {
-        return {};
     }
 
     bool failedWait = false;
@@ -918,23 +647,81 @@ AcquireResult AcquireFromMemory(
     return {slot.reserved->moduleHandle, true};
 }
 
-} // namespace memory_pe_detail
+[[nodiscard]] bool HasUnblockedOtherThreadActiveLocked(
+    const std::thread::id thisThread) {
+    auto isBlockingOtherThread = [&](const std::thread::id threadId) {
+        return threadId != std::thread::id{} &&
+            threadId != thisThread &&
+            g_freeAllWaiters.find(threadId) == g_freeAllWaiters.end();
+    };
+
+    for (const auto& [key, entry] : g_modulesByKey) {
+        (void)key;
+        if (entry->state == ModuleState::Loading &&
+            isBlockingOtherThread(entry->ownerThread)) {
+            return true;
+        }
+        if (entry->state == ModuleState::Unloading &&
+            isBlockingOtherThread(entry->unloadingThread)) {
+            return true;
+        }
+    }
+    for (const auto& [handle, entry] : g_memoryModules) {
+        (void)handle;
+        if (entry->state == ModuleState::Loading &&
+            isBlockingOtherThread(entry->ownerThread)) {
+            return true;
+        }
+        if (entry->state == ModuleState::Unloading &&
+            isBlockingOtherThread(entry->unloadingThread)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+class FreeAllWaiterScope {
+public:
+    explicit FreeAllWaiterScope(const std::thread::id thisThread)
+        : threadId_(thisThread) {
+        g_freeAllWaiters.insert(threadId_);
+        g_loaderCv.notify_all();
+    }
+
+    FreeAllWaiterScope(const FreeAllWaiterScope&) = delete;
+    FreeAllWaiterScope& operator=(const FreeAllWaiterScope&) = delete;
+
+    ~FreeAllWaiterScope() {
+        g_freeAllWaiters.erase(threadId_);
+        g_loaderCv.notify_all();
+    }
+
+private:
+    std::thread::id threadId_;
+};
+
+} // namespace dbp::memory_pe::registry_detail
 
 HMODULE MemoryPE::LoadFromVFS(std::string_view filename) {
-    return memory_pe_detail::AcquireFromVFS(filename).module;
+    return dbp::memory_pe::registry_detail::AcquireFromVFS(filename).module;
 }
 
 HMODULE MemoryPE::LoadFromMemory(
     const char* data,
     size_t size,
     std::string_view name) {
-    return memory_pe_detail::AcquireFromMemory(data, size, name).module;
+    return dbp::memory_pe::registry_detail::AcquireFromMemory(data, size, name).module;
 }
 
 bool MemoryPE::IsMemoryModule(HMODULE hModule) {
-    std::lock_guard lock(memory_pe_detail::g_loaderMutex);
-    return memory_pe_detail::g_memoryModules.find(hModule) !=
-        memory_pe_detail::g_memoryModules.end();
+    const auto thisThread = std::this_thread::get_id();
+    std::lock_guard lock(dbp::memory_pe::registry_detail::g_loaderMutex);
+    const auto it = dbp::memory_pe::registry_detail::g_memoryModules.find(hModule);
+    if (it == dbp::memory_pe::registry_detail::g_memoryModules.end()) {
+        return false;
+    }
+    return dbp::memory_pe::registry_detail::IsVisibleToThreadLocked(
+        *it->second, thisThread);
 }
 
 FARPROC MemoryPE::GetProcAddress(HMODULE hModule, LPCSTR lpProcName) {
@@ -942,120 +729,30 @@ FARPROC MemoryPE::GetProcAddress(HMODULE hModule, LPCSTR lpProcName) {
         return nullptr;
     }
 
-    std::lock_guard lock(memory_pe_detail::g_loaderMutex);
-    const auto it = memory_pe_detail::g_memoryModules.find(hModule);
-    if (it == memory_pe_detail::g_memoryModules.end()) {
+    const auto thisThread = std::this_thread::get_id();
+    std::lock_guard lock(dbp::memory_pe::registry_detail::g_loaderMutex);
+    const auto it = dbp::memory_pe::registry_detail::g_memoryModules.find(hModule);
+    if (it == dbp::memory_pe::registry_detail::g_memoryModules.end()) {
         return nullptr;
     }
-
-    const auto& mod = *it->second;
-    if (mod.baseAddress == nullptr || mod.ntHeaders == nullptr) {
+    if (!dbp::memory_pe::registry_detail::IsVisibleToThreadLocked(
+            *it->second, thisThread)) {
         return nullptr;
     }
-    BYTE* const baseAddress = mod.baseAddress;
-    const DWORD imageSize = mod.ntHeaders->OptionalHeader.SizeOfImage;
-    const auto& exportDir =
-        mod.ntHeaders->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-    if (exportDir.Size < sizeof(IMAGE_EXPORT_DIRECTORY) ||
-        exportDir.VirtualAddress > imageSize ||
-        exportDir.Size > imageSize - exportDir.VirtualAddress) {
-        return nullptr;
-    }
-
-    const auto* exports = reinterpret_cast<const IMAGE_EXPORT_DIRECTORY*>(
-        baseAddress + exportDir.VirtualAddress);
-    const auto* functions = reinterpret_cast<const DWORD*>(
-        baseAddress + exports->AddressOfFunctions);
-    const auto* names = reinterpret_cast<const DWORD*>(
-        baseAddress + exports->AddressOfNames);
-    const auto* ordinals = reinterpret_cast<const WORD*>(
-        baseAddress + exports->AddressOfNameOrdinals);
-
-    const auto procedureValue = reinterpret_cast<std::uintptr_t>(lpProcName);
-    if ((procedureValue >> 16) == 0) {
-        const DWORD requestedOrdinal =
-            static_cast<DWORD>(procedureValue & 0xFFFFU);
-        if (requestedOrdinal < exports->Base) {
-            return nullptr;
-        }
-        const DWORD functionIndex = requestedOrdinal - exports->Base;
-        if (functionIndex >= exports->NumberOfFunctions) {
-            return nullptr;
-        }
-        return reinterpret_cast<FARPROC>(baseAddress + functions[functionIndex]);
-    }
-
-    // 1. Exact match
-    for (DWORD i = 0; i < exports->NumberOfNames; ++i) {
-        const char* name = reinterpret_cast<const char*>(baseAddress + names[i]);
-        if (std::strcmp(name, lpProcName) == 0) {
-            const DWORD functionIndex = ordinals[i];
-            if (functionIndex >= exports->NumberOfFunctions) {
-                return nullptr;
-            }
-            return reinterpret_cast<FARPROC>(baseAddress + functions[functionIndex]);
-        }
-    }
-
-    // 2. Mangling compatibility fallback: 32-bit (YAPA) vs 64-bit (YAPEA)
-    const char* atAt = std::strstr(lpProcName, "@@");
-    if (lpProcName[0] == '?' && atAt != nullptr) {
-        const std::size_t baseLen = static_cast<std::size_t>(atAt - lpProcName) + 2;
-        for (DWORD i = 0; i < exports->NumberOfNames; ++i) {
-            const char* name = reinterpret_cast<const char*>(baseAddress + names[i]);
-            if (std::strncmp(name, lpProcName, baseLen) == 0) {
-                const DWORD functionIndex = ordinals[i];
-                if (functionIndex >= exports->NumberOfFunctions) {
-                    return nullptr;
-                }
-                return reinterpret_cast<FARPROC>(baseAddress + functions[functionIndex]);
-            }
-        }
-    }
-    return nullptr;
+    return dbp::memory_pe::ResolveImageExport(it->second->image, lpProcName);
 }
 
 std::optional<MemoryPEAddressInfo> MemoryPE::InspectAddress(
     const void* const address) {
-    const auto value = reinterpret_cast<std::uintptr_t>(address);
-    std::lock_guard lock(memory_pe_detail::g_loaderMutex);
-    for (const auto& [module, ownedInfo] : memory_pe_detail::g_memoryModules) {
+    std::lock_guard lock(dbp::memory_pe::registry_detail::g_loaderMutex);
+    for (const auto& [module, ownedInfo] : dbp::memory_pe::registry_detail::g_memoryModules) {
         (void)module;
-        const auto* const info = ownedInfo.get();
-        if (info->baseAddress == nullptr || info->ntHeaders == nullptr) {
-            continue;
+        if (auto info = dbp::memory_pe::InspectImageAddress(
+                ownedInfo->image,
+                ownedInfo->name,
+                address)) {
+            return info;
         }
-        const auto base = reinterpret_cast<std::uintptr_t>(info->baseAddress);
-        const auto imageSize = info->ntHeaders->OptionalHeader.SizeOfImage;
-        if (value < base || value - base >= imageSize) {
-            continue;
-        }
-
-        const auto rva = static_cast<DWORD>(value - base);
-        const IMAGE_SECTION_HEADER* section =
-            IMAGE_FIRST_SECTION(info->ntHeaders);
-        for (WORD index = 0U;
-             index < info->ntHeaders->FileHeader.NumberOfSections;
-             ++index, ++section) {
-            const DWORD mappedSize = (std::max)(
-                section->Misc.VirtualSize, section->SizeOfRawData);
-            if (rva < section->VirtualAddress ||
-                rva - section->VirtualAddress >= mappedSize) {
-                continue;
-            }
-
-            char sectionName[IMAGE_SIZEOF_SHORT_NAME + 1U]{};
-            std::memcpy(
-                sectionName,
-                section->Name,
-                IMAGE_SIZEOF_SHORT_NAME);
-            return MemoryPEAddressInfo{
-                info->name,
-                sectionName,
-                rva,
-                section->Characteristics};
-        }
-        return MemoryPEAddressInfo{info->name, {}, rva, 0U};
     }
     return std::nullopt;
 }
@@ -1064,50 +761,73 @@ void MemoryPE::UnloadModule(HMODULE hModule) {
     if (hModule == nullptr) {
         return;
     }
-    memory_pe_detail::ReleaseModulesIterative({hModule});
+    dbp::memory_pe::registry_detail::ReleaseModulesIterative({hModule});
 }
 
 void MemoryPE::FreeAll() {
-    using memory_pe_detail::ModuleEntry;
-    using memory_pe_detail::ModuleState;
+    using namespace dbp::memory_pe::registry_detail;
 
+    const auto thisThread = std::this_thread::get_id();
     std::vector<std::shared_ptr<ModuleEntry>> snapshot;
     {
-        std::lock_guard lock(memory_pe_detail::g_loaderMutex);
-        snapshot.reserve(memory_pe_detail::g_memoryModules.size());
-        memory_pe_detail::g_modulesByKey.clear();
+        std::unique_lock lock(g_loaderMutex);
+        // Mark this thread as waiting in FreeAll() so mutual DllMain->FreeAll()
+        // calls across two threads break cleanly instead of deadlocking AB-BA.
+        FreeAllWaiterScope waiterScope(thisThread);
+        g_loaderCv.wait(lock, [thisThread] {
+            return !HasUnblockedOtherThreadActiveLocked(thisThread);
+        });
 
-        // Snapshot in reverse load order so dependents detach before dependencies.
-        for (auto it = memory_pe_detail::g_loadOrder.rbegin();
-             it != memory_pe_detail::g_loadOrder.rend();
-             ++it) {
-            const auto modIt = memory_pe_detail::g_memoryModules.find(*it);
-            if (modIt != memory_pe_detail::g_memoryModules.end() &&
-                modIt->second->state == ModuleState::Loaded) {
-                modIt->second->state = ModuleState::Unloading;
-                snapshot.push_back(modIt->second);
+        // Protect all still-active Loading/Unloading entries and their transitive
+        // dependencies (including back-edge targets) from being freed under DllMain.
+        std::vector<std::shared_ptr<ModuleEntry>> activeRoots;
+        for (const auto& [handle, entry] : g_memoryModules) {
+            (void)handle;
+            if (entry->state == ModuleState::Loading ||
+                entry->state == ModuleState::Unloading) {
+                activeRoots.push_back(entry);
             }
         }
-        for (auto& [handle, entry] : memory_pe_detail::g_memoryModules) {
-            (void)handle;
-            if (entry->state == ModuleState::Loaded) {
+        std::unordered_set<HMODULE> protectedHandles;
+        CollectReachableHandlesLocked(activeRoots, protectedHandles);
+
+        snapshot.reserve(g_memoryModules.size());
+        auto markUnloading = [&](const std::shared_ptr<ModuleEntry>& entry) {
+            if (entry->state == ModuleState::Loaded &&
+                protectedHandles.find(entry->moduleHandle) ==
+                    protectedHandles.end()) {
                 entry->state = ModuleState::Unloading;
+                entry->unloadingThread = thisThread;
+                EraseKeyIfMatchingLocked(entry);
                 snapshot.push_back(entry);
+            }
+        };
+
+        // Snapshot in reverse load order so dependents detach before dependencies.
+        for (auto it = g_loadOrder.rbegin(); it != g_loadOrder.rend(); ++it) {
+            const auto modIt = g_memoryModules.find(*it);
+            if (modIt != g_memoryModules.end()) {
+                markUnloading(modIt->second);
+            }
+        }
+        for (auto& [handle, entry] : g_memoryModules) {
+            (void)handle;
+            markUnloading(entry);
+        }
+        for (const auto& unloading : snapshot) {
+            for (const HMODULE dep : unloading->dependencies) {
+                const auto depIt = g_memoryModules.find(dep);
+                if (depIt != g_memoryModules.end() &&
+                    depIt->second->refCount > 0) {
+                    --depIt->second->refCount;
+                }
             }
         }
     }
 
     // Phase 1: detach all modules while every image remains mapped.
     for (const auto& entry : snapshot) {
-        if (entry->initialized &&
-            entry->ntHeaders != nullptr &&
-            entry->ntHeaders->OptionalHeader.AddressOfEntryPoint != 0) {
-            using DllMainFn = BOOL(WINAPI*)(HINSTANCE, DWORD, LPVOID);
-            auto* pDllMain = reinterpret_cast<DllMainFn>(
-                entry->baseAddress +
-                entry->ntHeaders->OptionalHeader.AddressOfEntryPoint);
-            pDllMain(entry->moduleHandle, DLL_PROCESS_DETACH, nullptr);
-        }
+        SafeInvokeDllMainDetach(*entry);
     }
 
     struct FreedImage {
@@ -1117,31 +837,26 @@ void MemoryPE::FreeAll() {
     std::vector<FreedImage> toFree;
     toFree.reserve(snapshot.size());
     {
-        std::lock_guard lock(memory_pe_detail::g_loaderMutex);
+        std::lock_guard lock(g_loaderMutex);
         for (const auto& entry : snapshot) {
-            memory_pe_detail::g_memoryModules.erase(entry->moduleHandle);
-            std::erase(memory_pe_detail::g_loadOrder, entry->moduleHandle);
+            g_memoryModules.erase(entry->moduleHandle);
+            std::erase(g_loadOrder, entry->moduleHandle);
             entry->dependencies.clear();
+            entry->backEdgeTargets.clear();
             toFree.push_back({
-                entry->baseAddress,
-                memory_pe_detail::GetRegisteredFunctionTableLocked(*entry),
+                entry->image.baseAddress,
+                dbp::memory_pe::TakeRegisteredFunctionTable(entry->image),
             });
-            entry->baseAddress = nullptr;
-            entry->ntHeaders = nullptr;
+            entry->image.baseAddress = nullptr;
+            entry->image.ntHeaders = nullptr;
             entry->state = ModuleState::Unloaded;
         }
     }
 
     // Phase 2: release function tables and virtual memory outside g_loaderMutex.
     for (const auto& item : toFree) {
-#ifdef _WIN64
-        if (item.functionTable != nullptr) {
-            RtlDeleteFunctionTable(item.functionTable);
-        }
-#endif
-        if (item.baseAddress != nullptr) {
-            VirtualFree(item.baseAddress, 0, MEM_RELEASE);
-        }
+        dbp::memory_pe::ReleaseImageResources(
+            item.baseAddress, item.functionTable);
     }
-    memory_pe_detail::g_loaderCv.notify_all();
+    g_loaderCv.notify_all();
 }

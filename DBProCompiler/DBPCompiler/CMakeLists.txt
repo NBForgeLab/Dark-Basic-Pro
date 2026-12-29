@@ -36,6 +36,8 @@ set(LIB_SOURCES
     ASTPipelineParser.cpp
     DiagnosticEngine.cpp
     VFSHooks.cpp
+    MemoryPEKey.cpp
+    MemoryPEImage.cpp
     MemoryPE.cpp
     EXEBlock.cpp
     Error.cpp

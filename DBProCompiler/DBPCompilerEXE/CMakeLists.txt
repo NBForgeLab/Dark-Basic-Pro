@@ -12,6 +12,8 @@ set(SOURCES
     ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/PluginHost.cpp
     ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/VFSHooks.cpp
     ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/PackageMount.cpp
+    ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/MemoryPEKey.cpp
+    ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/MemoryPEImage.cpp
     ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/MemoryPE.cpp
     ${CMAKE_SOURCE_DIR}/DBProCompiler/DBPCompiler/CrashHandler.cpp
     dbproexe.rc
