@@ -279,19 +279,27 @@ static inline bool IsPlausibleUserPointer(DWORD_PTR ptr) noexcept
 // Array handles are data pointers. Page accessibility and magic values cannot
 // establish ownership after UnDim or ReDim. Check membership before reading
 // the header and keep the read lock until the requested metadata is copied.
-static AllocationRegistry g_liveArrays;
+static AllocationRegistry& GetLiveArrayRegistry() noexcept
+{
+	// Heap-allocated so teardown order during process exit cannot destroy the
+	// lock/table while another static destructor still reads or releases a
+	// DBPro array. Matches GetDynamicStringRegistry().
+	static AllocationRegistry* pRegistry = new AllocationRegistry();
+	return *pRegistry;
+}
 
 static bool ReadArrayHeader(const DBProArrayHeader* header, DWORD* size = nullptr,
                             bool requireSingleDimension = false) noexcept
 {
-    AcquireSRWLockShared(&g_liveArrays.lock);
-    const bool valid = g_liveArrays.Contains(header) &&
-        header->magic == kDBProArrayMagic &&
-        header->itemSize > 0 && header->itemSize <= 1024000u &&
-        (!requireSingleDimension || header->dimensions[1] == 0);
-    if (valid && size) *size = header->size;
-    ReleaseSRWLockShared(&g_liveArrays.lock);
-    return valid;
+	AllocationRegistry& liveArrays = GetLiveArrayRegistry();
+	AcquireSRWLockShared(&liveArrays.lock);
+	const bool valid = liveArrays.Contains(header) &&
+		header->magic == kDBProArrayMagic &&
+		header->itemSize > 0 && header->itemSize <= 1024000u &&
+		(!requireSingleDimension || header->dimensions[1] == 0);
+	if (valid && size) *size = header->size;
+	ReleaseSRWLockShared(&liveArrays.lock);
+	return valid;
 }
 
 static const DBProArrayHeader* ArrayHeaderFromHandle(DWORD_PTR handle) noexcept
@@ -318,10 +326,11 @@ static bool TryReadArraySizeFast(DWORD_PTR handle, DWORD* size) noexcept
 
 static void ReleaseArrayStorage(char* storage) noexcept
 {
-    AcquireSRWLockExclusive(&g_liveArrays.lock);
-    const bool owned = g_liveArrays.Erase(storage);
-    ReleaseSRWLockExclusive(&g_liveArrays.lock);
-    if (owned) delete[] storage;
+	AllocationRegistry& liveArrays = GetLiveArrayRegistry();
+	AcquireSRWLockExclusive(&liveArrays.lock);
+	const bool owned = liveArrays.Erase(storage);
+	ReleaseSRWLockExclusive(&liveArrays.lock);
+	if (owned) delete[] storage;
 }
 
 // Direct layout: element data starts immediately after the 56-byte header.
@@ -488,7 +497,7 @@ public:
 BOOL WINAPI DllMain( HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 {
 	// Memory Manager Identity
-	strcpy ( g_MM_FunctionName, "DllMain" );
+	DbpCopyStringBounded(g_MM_FunctionName, sizeof(g_MM_FunctionName), "DllMain");
 	#ifdef  __USE_MEMORY_MANAGER__
 	mm_SnapShot();
 	#endif
@@ -1063,11 +1072,12 @@ LRESULT CALLBACK WindowProc( HWND hWnd, UINT message, WPARAM wParam, LPARAM lPar
 			}
 			if(g_dwWindowsTextEntryPos > g_dwWindowsTextEntrySize - 4)
 			{
-				g_dwWindowsTextEntrySize = g_dwWindowsTextEntrySize * 2;
-				char* pNewString = new char[g_dwWindowsTextEntrySize]();
-				strcpy_s(pNewString, g_dwWindowsTextEntrySize, g_Glob.pWindowsTextEntry);
+				const DWORD newSize = g_dwWindowsTextEntrySize * 2;
+				char* pNewString = new char[newSize]();
+				DbpCopyStringBounded(pNewString, newSize, g_Glob.pWindowsTextEntry);
 				delete[] g_Glob.pWindowsTextEntry;
 				g_Glob.pWindowsTextEntry = pNewString;
+				g_dwWindowsTextEntrySize = newSize;
 			}
 
 			// leeadd - 020605 - Add/Remove from entry$() string
@@ -1102,7 +1112,7 @@ DARKSDK void InternalClearWindowsEntry(void)
 {
 	if(g_Glob.pWindowsTextEntry)
 	{
-		strcpy(g_Glob.pWindowsTextEntry,"");
+		g_Glob.pWindowsTextEntry[0] = '\0';
 		g_dwWindowsTextEntryPos		= 0;
 		g_cKeyPressed				= 0;
 	}
@@ -1338,16 +1348,15 @@ DARKSDK void UpdateFilenameFromVirtualTable( LPSTR szStringAddress )
 		return;
 
 	// Construct path to virtual file (if it is there or not) leefix - 200704 - can get very big!
-	LPSTR pFilename = new char[_MAX_PATH*3];
-	strcpy(pFilename, g_Glob.pEXEUnpackDirectory);
-	strcat(pFilename, "\\media\\");
-	strcat(pFilename, szStringAddress);
+	const size_t filenameCap = _MAX_PATH * 3;
+	LPSTR pFilename = new char[filenameCap];
+	const int written = snprintf(pFilename, filenameCap, "%s\\media\\%s", g_Glob.pEXEUnpackDirectory, szStringAddress);
 
-	// If File exists, use that instead of external file
-	if(DoesFileExist(pFilename)==true)
+	// If File exists, use that instead of external file (only if it fits in _MAX_PATH)
+	if(written >= 0 && static_cast<size_t>(written) < filenameCap && DoesFileExist(pFilename)==true)
 	{
-		// Virtual Table File better than local external file
-		strcpy(szStringAddress, pFilename);
+		if (static_cast<size_t>(written) < _MAX_PATH)
+			memcpy(szStringAddress, pFilename, static_cast<size_t>(written) + 1);
 	}
 
 	// Free usages
@@ -1402,7 +1411,8 @@ DARKSDK void EncryptDecrypt( LPSTR szStringAddress, bool bEncryptIfTrue, bool bD
 	LPSTR pLocalTRemp = g_Glob.pEXEUnpackDirectory;
 	if ( bDoNotUseTempFolder==false && bEncryptIfTrue==true )
 	{
-		if ( strnicmp ( szStringAddress, pLocalTRemp, strlen(pLocalTRemp) )==NULL )
+		if ( pLocalTRemp && pLocalTRemp[0] != '\0' &&
+			 strnicmp ( szStringAddress, pLocalTRemp, strlen(pLocalTRemp) )==NULL )
 		{
 			// Delete temp decrypted file
 			if(DoesFileExist(szStringAddress)) DeleteFile(szStringAddress);
@@ -1417,8 +1427,9 @@ DARKSDK void EncryptDecrypt( LPSTR szStringAddress, bool bEncryptIfTrue, bool bD
 
 	char checkForEncryptName[_MAX_PATH];
 	char keyName[10] = "7yFkC3Oa";
-		
-	strcpy( checkForEncryptName , szStringAddress );
+
+	if (!DbpCopyStringBounded(checkForEncryptName, sizeof(checkForEncryptName), szStringAddress))
+		return;
 
 	// a file that needs decrypting will start with "_e_"
 	bool okayToProceed = false;
@@ -1431,7 +1442,7 @@ DARKSDK void EncryptDecrypt( LPSTR szStringAddress, bool bEncryptIfTrue, bool bD
 			if ( ( checkForEncryptName[0] == '_' && checkForEncryptName[1] == 'w' && checkForEncryptName[2] == '_' ) || strstr ( checkForEncryptName , "\\_w_" )  )
 			{
 				okayToProceed = true;
-				strcpy ( keyName , "iG72VL8q" );
+				DbpCopyStringBounded(keyName, sizeof(keyName), "iG72VL8q");
 			}
 		}
 	}
@@ -1442,7 +1453,7 @@ DARKSDK void EncryptDecrypt( LPSTR szStringAddress, bool bEncryptIfTrue, bool bD
 		g_Glob.dwEncryptionUniqueKey = 1;
 
 		char stringToMakeKey[_MAX_PATH];
-		strcpy_s ( stringToMakeKey, sizeof(stringToMakeKey), "" );
+		stringToMakeKey[0] = '\0';
 		size_t tLength = 0;
 		for ( size_t c = 0 ; c < strlen(checkForEncryptName) ; c++ )
 		{
@@ -1474,7 +1485,12 @@ DARKSDK void EncryptDecrypt( LPSTR szStringAddress, bool bEncryptIfTrue, bool bD
 
 	// Check if file exists
 	LPSTR pFilename = new char[_MAX_PATH];
-	strcpy(pFilename, szStringAddress);
+	if (!DbpCopyStringBounded(pFilename, _MAX_PATH, szStringAddress))
+	{
+		delete[] pFilename;
+		g_Glob.dwEncryptionUniqueKey = 0;
+		return;
+	}
 	if(DoesFileExist(pFilename))
 	{
 		// Open File Data
@@ -1490,32 +1506,42 @@ DARKSDK void EncryptDecrypt( LPSTR szStringAddress, bool bEncryptIfTrue, bool bD
 		// temp or real
 		if ( bDoNotUseTempFolder==false )
 		{
-			// get file ext
-			char pExt[32];
-			strcpy ( pExt, "" );
-			for ( int n=static_cast<int>(strlen(pFilename))-1; n>0; n-- )
+			if ( !pLocalTRemp || pLocalTRemp[0] == '\0' )
 			{
+				if ( pData ) GlobalFree(pData);
+				delete[] pFilename;
+				g_Glob.dwEncryptionUniqueKey = 0;
+				return;
+			}
+			// get file ext (stop at last path separator so dots in directory names are ignored)
+			char pExt[32];
+			pExt[0] = '\0';
+			bool extOk = true;
+			for ( int n=static_cast<int>(strlen(pFilename))-1; n>=0; n-- )
+			{
+				if ( pFilename[n]=='\\' || pFilename[n]=='/' )
+					break;
 				if ( pFilename[n]=='.' )
 				{
-					strcpy ( pExt, pFilename+n );
+					extOk = DbpCopyStringBounded(pExt, sizeof(pExt), pFilename + n);
 					break;
 				}
 			}
 
 			// work out write file to local write-safe area
-			strcpy ( pFilename, pLocalTRemp );
-			strcat ( pFilename, "\\decrypted" );
-			strcat ( pFilename, pExt );
+			const int written = extOk
+				? snprintf(pFilename, _MAX_PATH, "%s\\decrypted%s", pLocalTRemp, pExt)
+				: -1;
 
 			// if decrypting file, write decrypted file to safe-write area
 			// if encrypting, simply delete the temp writted file in safe-write area
-			if ( bEncryptIfTrue==false )
+			if ( bEncryptIfTrue==false && extOk && written >= 0 && static_cast<size_t>(written) < _MAX_PATH )
 			{
 				// Write New File
 				WriteFileData(pFilename, pData, dwDataSize);
 
 				// And point module using this function to the new filename
-				strcpy ( szStringAddress, pFilename );
+				memcpy(szStringAddress, pFilename, static_cast<size_t>(written) + 1);
 			}
 		}
 		else
@@ -1562,12 +1588,15 @@ DARKSDK void EncryptDBPro ( const char* szStringAddress )
 {
 	if (!szStringAddress) return;
 	char pFilename[_MAX_PATH];
-	strcpy_s(pFilename, _MAX_PATH, szStringAddress);
+	if (!DbpCopyStringBounded(pFilename, sizeof(pFilename), szStringAddress))
+		return;
 	if(!DoesFileExist(pFilename))
 		return;
 
 	char newFileName[_MAX_PATH];
-	sprintf_s ( newFileName, _MAX_PATH, "_e_%s" , szStringAddress );
+	const int written = snprintf(newFileName, sizeof(newFileName), "_e_%s", szStringAddress);
+	if (written < 0 || static_cast<size_t>(written) >= sizeof(newFileName))
+		return;
 
 	char buf[BUFSIZ];
 	size_t size = 0;
@@ -1597,29 +1626,40 @@ DARKSDK void EncryptWorkshopDBPro ( const char* szStringAddress )
 {
 	if (!szStringAddress) return;
 	char pFilename[_MAX_PATH];
-	strcpy_s(pFilename, _MAX_PATH, szStringAddress);
+	if (!DbpCopyStringBounded(pFilename, sizeof(pFilename), szStringAddress))
+		return;
 	if(!DoesFileExist(pFilename))
 		return;
 
 	char originalPath[MAX_PATH];
-	GetCurrentDirectory ( MAX_PATH, originalPath );
+	const DWORD origLen = GetCurrentDirectory ( MAX_PATH, originalPath );
+	if (origLen == 0 || origLen >= MAX_PATH)
+		return;
 
 	char* pLocalFile = NULL;
 	char filePath[MAX_PATH];
-	strcpy_s( filePath, MAX_PATH, pFilename );
+	if (!DbpCopyStringBounded(filePath, sizeof(filePath), pFilename))
+		return;
 	pLocalFile = strrchr ( pFilename , '\\' );
 	if ( pLocalFile )
-	{	
+	{
 		char tempName[_MAX_PATH];
-		strcpy_s(tempName, _MAX_PATH, pLocalFile + 1);
-		strcpy_s(pFilename, _MAX_PATH, tempName);
+		if (!DbpCopyStringBounded(tempName, sizeof(tempName), pLocalFile + 1))
+			return;
+		if (!DbpCopyStringBounded(pFilename, sizeof(pFilename), tempName))
+			return;
 		pLocalFile = strrchr ( filePath , '\\' );
 		if (pLocalFile) pLocalFile[0] = '\0';
 		SetCurrentDirectory ( filePath );
 	}
 
 	char newFileName[_MAX_PATH];
-	sprintf_s ( newFileName, _MAX_PATH, "_w_%s" , pFilename );
+	const int written = snprintf(newFileName, sizeof(newFileName), "_w_%s", pFilename);
+	if (written < 0 || static_cast<size_t>(written) >= sizeof(newFileName))
+	{
+		SetCurrentDirectory(originalPath);
+		return;
+	}
 
 	char buf[BUFSIZ];
 	size_t size = 0;
@@ -1653,13 +1693,22 @@ DARKSDK void EncryptWorkshopDBPro ( const char* szStringAddress )
 
 DARKSDK bool EncryptNewFile ( const char* szStringAddress )
 {
-	// do not encrypt any sky models (as they use internal image loads which are also encrypted 
+	if (!szStringAddress) return false;
+	// do not encrypt any sky models (as they use internal image loads which are also encrypted
 	// and I cannot load encryped files from within the temp folder where the decrypted.x is)
-	const char* pScanFilename = szStringAddress;
-	char pThisDirAndFile[MAX_PATH];
-	GetCurrentDirectory ( MAX_PATH, pThisDirAndFile );
-	strcat_s ( pThisDirAndFile, MAX_PATH, "\\" );
-	strcat_s ( pThisDirAndFile, MAX_PATH, pScanFilename );
+	char currentDir[MAX_PATH];
+	const DWORD dirLen = GetCurrentDirectory ( MAX_PATH, currentDir );
+	char pThisDirAndFile[MAX_PATH * 2];
+	if (dirLen > 0 && dirLen < MAX_PATH)
+	{
+		const int pathWritten = snprintf(pThisDirAndFile, sizeof(pThisDirAndFile), "%s\\%s", currentDir, szStringAddress);
+		if (pathWritten < 0 || static_cast<size_t>(pathWritten) >= sizeof(pThisDirAndFile))
+			return false;
+	}
+	else if (!DbpCopyStringBounded(pThisDirAndFile, sizeof(pThisDirAndFile), szStringAddress))
+	{
+		return false;
+	}
 	int iScanMax = static_cast<int>(strlen(pThisDirAndFile))-8;
 	if ( iScanMax < 0 ) iScanMax = 0;
 	if ( strlen ( pThisDirAndFile ) > 8 )
@@ -1668,19 +1717,18 @@ DARKSDK bool EncryptNewFile ( const char* szStringAddress )
 		{
 			if ( strnicmp ( pThisDirAndFile + n, "skybank\\", 8 )==NULL || strnicmp ( pThisDirAndFile + n, "skybank/", 8 )==NULL )
 			{
-				if ( strnicmp ( pThisDirAndFile + n, "skybank\\", 8 )==NULL || strnicmp ( pThisDirAndFile + n, "skybank/", 8 )==NULL )
+				if ( strnicmp ( pThisDirAndFile + strlen(pThisDirAndFile) - 2, ".x", 2 )==NULL )
 				{
-					if ( strnicmp ( pThisDirAndFile + strlen(pThisDirAndFile) - 2, ".x", 2 )==NULL )
-					{
-						return false;
-					}
+					return false;
 				}
 			}
 		}
 	}
 
 	char newFileName[_MAX_PATH];
-	sprintf_s ( newFileName, _MAX_PATH, "_e_%s" , szStringAddress );
+	const int written = snprintf(newFileName, sizeof(newFileName), "_e_%s", szStringAddress);
+	if (written < 0 || static_cast<size_t>(written) >= sizeof(newFileName))
+		return false;
 
 	char buf[BUFSIZ];
 	size_t size = 0;
@@ -2339,17 +2387,14 @@ DARKSDK DWORD InitDisplayEx(DWORD dwDisplayType, DWORD dwWidth, DWORD dwHeight, 
 	// Vars
 	WNDCLASS wc;
 
-	// Appname
+	// Appname (reserve 5 bytes so "12345" uniqueness suffix is never dropped)
 	char pAppName[256];
 	char pAppNameUnique[256];
-	if ( pApplicationName )
-		strcpy( pAppName, pApplicationName );
-	else
-		strcpy( pAppName, "DB3 Application" );
+	constexpr size_t kUniqueSuffixLen = 5u;
+	DbpCopyStringBounded(pAppName, sizeof(pAppName) - kUniqueSuffixLen, pApplicationName ? pApplicationName : "DB3 Application");
 
 	// leeadd - 280305 - this ensures no conflict between window class name and application class name
-	strcpy ( pAppNameUnique, pAppName );
-	strcat ( pAppNameUnique, "12345" );
+	snprintf(pAppNameUnique, sizeof(pAppNameUnique), "%s12345", pAppName);
 
 	// Register window
 	if ( g_Glob.hWnd==NULL )
@@ -2737,7 +2782,7 @@ DARKSDK DWORD_PTR InputS(DWORD_PTR pDestStr)
 	size_t len = strlen(pString);
 	char* pDyn = AllocateDynamicString(len);
 	if (pDyn)
-		strcpy_s(pDyn, len + 1, pString);
+		memcpy(pDyn, pString, len + 1);
 	delete[] pString;
 	return reinterpret_cast<DWORD_PTR>(pDyn);
 }
@@ -2813,9 +2858,10 @@ DARKSDK DWORD_PTR CreateArray(DWORD dwSizeOfArray, DWORD dwSizeOfOneDataItem, DW
 	pHeader->typeId = dwTypeValueOfOneDataItem;
 	pHeader->cursor = 0;
 
-	AcquireSRWLockExclusive(&g_liveArrays.lock);
-	const bool registered = g_liveArrays.Insert(pRawMem);
-	ReleaseSRWLockExclusive(&g_liveArrays.lock);
+	AllocationRegistry& liveArrays = GetLiveArrayRegistry();
+	AcquireSRWLockExclusive(&liveArrays.lock);
+	const bool registered = liveArrays.Insert(pRawMem);
+	ReleaseSRWLockExclusive(&liveArrays.lock);
 	if (!registered)
 	{
 		delete[] pRawMem;
@@ -3874,7 +3920,7 @@ DARKSDK DWORD_PTR ReadS(DWORD_PTR pDestStr)
 		size_t dwLength = strlen(pDatStr);
 		pString = AllocateDynamicString(dwLength);
 		if (pString)
-			strcpy_s(pString, dwLength + 1, pDatStr);
+			memcpy(pString, pDatStr, dwLength + 1);
 	}
 	else
 	{
@@ -5220,7 +5266,7 @@ DARKSDK DWORD_PTR Cl$(DWORD_PTR pDestStr)
 		size_t len = strlen(g_pCommandLineString);
 		lpNewStr = AllocateDynamicString(len);
 		if (lpNewStr)
-			strcpy_s(lpNewStr, len + 1, g_pCommandLineString);
+			memcpy(lpNewStr, g_pCommandLineString, len + 1);
 	}
 	else
 	{
@@ -5481,7 +5527,7 @@ DARKSDK void SaveArray(LPSTR pFilename, DWORD_PTR dwAllocation)
 			else
 			{
 				char pErrStr[1024];
-				sprintf_s(pErrStr, "Failed to CreateFile with: %s", pFilename ? pFilename : "<null>");
+				snprintf(pErrStr, sizeof(pErrStr), "Failed to CreateFile with: %s", pFilename ? pFilename : "<null>");
 				Message(0, pErrStr, "");
 				RunTimeError(RUNTIMEERROR_INVALIDFILE);
 			}
@@ -5583,10 +5629,13 @@ DARKSDK void LoadArrayCore(LPSTR pFilename, DWORD_PTR dwAllocation)
 
 DARKSDK void LoadArray( LPSTR szFilename, DWORD_PTR dwAllocation )
 {
+	if (!szFilename)
+		return;
 
 	// Uses actual or virtual file..
 	char VirtualFilename[_MAX_PATH];
-	strcpy(VirtualFilename, szFilename);
+	if (!DbpCopyStringBounded(VirtualFilename, sizeof(VirtualFilename), szFilename))
+		return;
 	g_pGlob->UpdateFilenameFromVirtualTable( VirtualFilename );
 
 	CheckForWorkshopFile ( VirtualFilename );
@@ -5611,12 +5660,7 @@ DARKSDK DWORD_PTR GetDXVer$(DWORD_PTR pDestStr)
 	{
 		if (g_pGlob->lpDirectXVersionString[ 0 ])
 		{
-#if __STDC_WANT_SECURE_LIB__
-			strcpy_s(buf, sizeof(buf), g_pGlob->lpDirectXVersionString);
-#else
-			strncpy(buf, sizeof(buf) - 1, g_pGlob->lpDirectXVersionString);
-			buf[sizeof(buf) - 1] = '\0';
-#endif
+			DbpCopyStringBounded(buf, sizeof(buf), g_pGlob->lpDirectXVersionString);
 		}
 	}
 
@@ -5638,11 +5682,11 @@ DARKSDK DWORD_PTR GetDXVer$(DWORD_PTR pDestStr)
 			{
 				// Please excuse this rather nasty bodge...
 				if (strncmp(buf, "4.09.00.0904", 12) == 0)
-					strcpy(buf, "9.0c");
+					DbpCopyStringBounded(buf, sizeof(buf), "9.0c");
 				else if (strncmp(buf, "4.09.00.0903", 11) == 0)
 				{
 					char Letter = buf[11] - '1' + 'a';
-					strcpy(buf, "9.0?");
+					DbpCopyStringBounded(buf, sizeof(buf), "9.0?");
 					buf[3] = Letter;
 				}
 				else
@@ -5654,7 +5698,7 @@ DARKSDK DWORD_PTR GetDXVer$(DWORD_PTR pDestStr)
 	}
 
 	if (!buf[0])
-		strcpy( buf, "DirectX 9.0 not installed" );
+		DbpCopyStringBounded(buf, sizeof(buf), "DirectX 9.0 not installed");
 
 	return reinterpret_cast<DWORD_PTR>(dbReturnString(reinterpret_cast<char *>(pDestStr), buf));
 }
@@ -5716,7 +5760,8 @@ LPSTR GetTypePatternCore ( LPSTR dwTypeName, DWORD dwTypeIndex )
 	if ( dwTypeIndex==2 )
 	{
 		LPSTR pSimplePattern = new char[2];
-		strcpy ( pSimplePattern, "S" );
+		pSimplePattern[0] = 'S';
+		pSimplePattern[1] = '\0';
 		return pSimplePattern;
 	}
 
@@ -5730,8 +5775,9 @@ LPSTR GetTypePatternCore ( LPSTR dwTypeName, DWORD dwTypeIndex )
 	{
 		size_t nameLen = strlen((LPSTR)dwTypeName);
 		LPSTR pFindName = new char[nameLen + 2];
-		strcpy ( pFindName, (LPSTR)dwTypeName );
-		strcat ( pFindName, ":" );
+		memcpy(pFindName, dwTypeName, nameLen);
+		pFindName[nameLen] = ':';
+		pFindName[nameLen + 1] = '\0';
 		size_t dwFindLength = strlen ( pFindName );
 		if (g_dwStructPatternQty >= dwFindLength)
 		{
@@ -5777,7 +5823,7 @@ LPSTR GetTypePatternCore ( LPSTR dwTypeName, DWORD dwTypeIndex )
 		{
 			LPSTR lpNum = new char[patternBufSize]();
 			LPSTR pSourceStr = g_pStructPatternsPtr + dwPatternDataBeginsAt;
-			strcpy_s ( lpNum, patternBufSize, pSourceStr );
+			DbpCopyStringBounded(lpNum, patternBufSize, pSourceStr);
 			size_t dwI = 0;
 			for (; dwI < strlen(pSourceStr); dwI++ )
 			{
@@ -5795,7 +5841,7 @@ LPSTR GetTypePatternCore ( LPSTR dwTypeName, DWORD dwTypeIndex )
 		if (dwPatternDataBeginsAt < structLen)
 		{
 			LPSTR pSourceStr = g_pStructPatternsPtr + dwPatternDataBeginsAt;
-			strcpy_s ( lpNewStr, patternBufSize, pSourceStr );
+			DbpCopyStringBounded(lpNewStr, patternBufSize, pSourceStr);
 			for ( size_t dwI = 0; dwI < strlen(pSourceStr); dwI++ )
 			{
 				if ( lpNewStr[dwI] == ':' )

@@ -10,11 +10,16 @@
 #include <gtest/gtest.h>
 #include <windows.h>
 
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <regex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -89,6 +94,14 @@ protected:
 	using PFN_ArrayCount = DWORD (*)(DWORD_PTR);
 	using PFN_ArrayIndexValid = DWORD (*)(DWORD_PTR);
 	using PFN_ArrayVoid = void (*)(DWORD_PTR);
+	using PFN_CheckForWorkshopFile = bool (*)(LPSTR);
+	using PFN_LoadArray = void (*)(LPSTR, DWORD_PTR);
+	using PFN_EncryptDecrypt = void (*)(LPSTR, bool, bool);
+	using PFN_EncryptDBPro = void (*)(const char*);
+	using PFN_EncryptWorkshopDBPro = void (*)(const char*);
+	using PFN_EncryptNewFile = bool (*)(const char*);
+	using PFN_GetDXVer = DWORD_PTR (*)(DWORD_PTR);
+	using PFN_GetGlobPtr = void* (*)(void);
 
 	HMODULE hCore = nullptr;
 	PFN_PassStructurePatterns pPassStructurePatterns = nullptr;
@@ -112,6 +125,14 @@ protected:
 	PFN_ArrayVoid pArrayIndexToBottom = nullptr;
 	PFN_ArrayVoid pNextArrayIndex = nullptr;
 	PFN_ArrayVoid pPreviousArrayIndex = nullptr;
+	PFN_CheckForWorkshopFile pCheckForWorkshopFile = nullptr;
+	PFN_LoadArray pLoadArray = nullptr;
+	PFN_EncryptDecrypt pEncryptDecrypt = nullptr;
+	PFN_EncryptDBPro pEncryptDBPro = nullptr;
+	PFN_EncryptWorkshopDBPro pEncryptWorkshopDBPro = nullptr;
+	PFN_EncryptNewFile pEncryptNewFile = nullptr;
+	PFN_GetDXVer pGetDXVer = nullptr;
+	PFN_GetGlobPtr pGetGlobPtr = nullptr;
 
 	void SetUp() override {
 		char envPath[MAX_PATH] = {};
@@ -151,6 +172,14 @@ protected:
 		pArrayIndexToBottom = reinterpret_cast<PFN_ArrayVoid>(load("?ArrayIndexToBottom@@YAX_K@Z"));
 		pNextArrayIndex = reinterpret_cast<PFN_ArrayVoid>(load("?NextArrayIndex@@YAX_K@Z"));
 		pPreviousArrayIndex = reinterpret_cast<PFN_ArrayVoid>(load("?PreviousArrayIndex@@YAX_K@Z"));
+		pCheckForWorkshopFile = reinterpret_cast<PFN_CheckForWorkshopFile>(load("?CheckForWorkshopFile@@YA_NPEAD@Z"));
+		pLoadArray = reinterpret_cast<PFN_LoadArray>(load("?LoadArray@@YAXPEAD_K@Z"));
+		pEncryptDecrypt = reinterpret_cast<PFN_EncryptDecrypt>(load("?EncryptDecrypt@@YAXPEAD_N1@Z"));
+		pEncryptDBPro = reinterpret_cast<PFN_EncryptDBPro>(load("?EncryptDBPro@@YAXPEBD@Z"));
+		pEncryptWorkshopDBPro = reinterpret_cast<PFN_EncryptWorkshopDBPro>(load("?EncryptWorkshopDBPro@@YAXPEBD@Z"));
+		pEncryptNewFile = reinterpret_cast<PFN_EncryptNewFile>(load("?EncryptNewFile@@YA_NPEBD@Z"));
+		pGetDXVer = reinterpret_cast<PFN_GetDXVer>(load("?GetDXVer$@@YA_K_K@Z"));
+		pGetGlobPtr = reinterpret_cast<PFN_GetGlobPtr>(load("?GetGlobPtr@@YAPEAUGlobStruct@@XZ"));
 
 		ASSERT_NE(pPassStructurePatterns, nullptr);
 		ASSERT_NE(pCreateSingleString, nullptr);
@@ -173,6 +202,14 @@ protected:
 		ASSERT_NE(pArrayIndexToBottom, nullptr);
 		ASSERT_NE(pNextArrayIndex, nullptr);
 		ASSERT_NE(pPreviousArrayIndex, nullptr);
+		ASSERT_NE(pCheckForWorkshopFile, nullptr);
+		ASSERT_NE(pLoadArray, nullptr);
+		ASSERT_NE(pEncryptDecrypt, nullptr);
+		ASSERT_NE(pEncryptDBPro, nullptr);
+		ASSERT_NE(pEncryptWorkshopDBPro, nullptr);
+		ASSERT_NE(pEncryptNewFile, nullptr);
+		ASSERT_NE(pGetDXVer, nullptr);
+		ASSERT_NE(pGetGlobPtr, nullptr);
 	}
 
 	void TearDown() override {
@@ -663,6 +700,7 @@ TEST_F(DBProCoreStringArrayFixture, HotPathThroughputBenchmark) {
 	(void)sinkDword;
 	(void)sinkPtr;
 
+#if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__)
 	// Zero-syscall regression guards (VirtualQuery baseline is ~1700 ns for
 	// EqualLSS and ~2700 ns for ArrayCount).
 	EXPECT_LT(eqNs, 150.0) << "EqualLSS appears to be hitting a syscall/lock bottleneck";
@@ -670,4 +708,264 @@ TEST_F(DBProCoreStringArrayFixture, HotPathThroughputBenchmark) {
 	// AddSSS / EquateSS allocate/free + update DynamicStringRegistry.
 	EXPECT_LT(addNs, 5000.0) << "AddSSS latency regressed severely";
 	EXPECT_LT(eqsNs, 5000.0) << "EquateSS latency regressed severely";
+#else
+	(void)eqNs;
+	(void)arrNs;
+	(void)addNs;
+	(void)eqsNs;
+#endif
+}
+
+#include "globstruct.h"
+
+namespace {
+
+std::string StripCommentsAndLiterals(const std::string& src) {
+	std::string out;
+	out.reserve(src.size());
+	const size_t n = src.size();
+	size_t i = 0;
+	while (i < n) {
+		const char c = src[i];
+		const char next = (i + 1 < n) ? src[i + 1] : '\0';
+		// Line comment
+		if (c == '/' && next == '/') {
+			i += 2;
+			while (i < n && src[i] != '\n') ++i;
+			continue;
+		}
+		// Block comment
+		if (c == '/' && next == '*') {
+			i += 2;
+			while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) {
+				if (src[i] == '\n') out.push_back('\n');
+				++i;
+			}
+			i = (i + 1 < n) ? (i + 2) : n;
+			continue;
+		}
+		// Raw string literal: R"delim(...)delim"
+		if (c == 'R' && next == '"') {
+			size_t delimStart = i + 2;
+			size_t openParen = src.find('(', delimStart);
+			if (openParen != std::string::npos) {
+				std::string delim = src.substr(delimStart, openParen - delimStart);
+				std::string endToken = ")" + delim + "\"";
+				size_t endPos = src.find(endToken, openParen + 1);
+				if (endPos != std::string::npos) {
+					for (size_t k = i; k < endPos + endToken.size(); ++k) {
+						if (src[k] == '\n') out.push_back('\n');
+					}
+					out += "\"\"";
+					i = endPos + endToken.size();
+					continue;
+				}
+			}
+		}
+		// Regular string literal
+		if (c == '"') {
+			out += "\"\"";
+			++i;
+			while (i < n && src[i] != '"') {
+				if (src[i] == '\\' && i + 1 < n) {
+					if (src[i + 1] == '\n') out.push_back('\n');
+					i += 2;
+					continue;
+				}
+				if (src[i] == '\n') out.push_back('\n');
+				++i;
+			}
+			if (i < n) ++i;
+			continue;
+		}
+		// Char literal (avoiding C++ digit separators like 1'000)
+		if (c == '\'' && (i == 0 || !std::isalnum(static_cast<unsigned char>(src[i - 1])))) {
+			out += "''";
+			++i;
+			while (i < n && src[i] != '\'') {
+				if (src[i] == '\\' && i + 1 < n) {
+					i += 2;
+					continue;
+				}
+				++i;
+			}
+			if (i < n) ++i;
+			continue;
+		}
+		out.push_back(c);
+		++i;
+	}
+	return out;
+}
+
+} // namespace
+
+TEST_F(DBProCoreStringArrayFixture, OversizedPathsDoNotOverflowCoreFilenameBuffers) {
+	// Boundary lengths around _MAX_PATH (260), plus 400 bytes.
+	const size_t lengths[] = { _MAX_PATH - 3, _MAX_PATH - 2, _MAX_PATH - 1, _MAX_PATH, 400 };
+	for (size_t len : lengths) {
+		std::string noSlash(len, 'a');
+		std::string copyNoSlash = noSlash;
+		EXPECT_FALSE(pCheckForWorkshopFile(copyNoSlash.data())) << "len=" << len;
+		EXPECT_EQ(copyNoSlash, noSlash) << "len=" << len;
+
+		std::string withEnc = noSlash;
+		withEnc.replace(20, 4, "\\_e_");
+		std::string copyA = withEnc;
+		std::string copyB = withEnc;
+		std::string copyC = withEnc;
+
+		EXPECT_FALSE(pCheckForWorkshopFile(copyA.data())) << "len=" << len;
+		EXPECT_EQ(copyA, withEnc) << "len=" << len;
+
+		pLoadArray(copyB.data(), 0);
+		EXPECT_EQ(copyB, withEnc) << "len=" << len;
+
+		pEncryptDecrypt(copyC.data(), false, true);
+		EXPECT_EQ(copyC, withEnc) << "len=" << len;
+
+		pEncryptDBPro(withEnc.c_str());
+		pEncryptWorkshopDBPro(withEnc.c_str());
+		EXPECT_FALSE(pEncryptNewFile(withEnc.c_str())) << "len=" << len;
+	}
+
+	EXPECT_FALSE(pEncryptNewFile(nullptr));
+	pEncryptDBPro(nullptr);
+	pEncryptWorkshopDBPro(nullptr);
+
+	// EncryptDecrypt with empty pEXEUnpackDirectory must not match prefix len 0
+	// and delete szStringAddress when bEncryptIfTrue=true, bDoNotUseTempFolder=false.
+	auto* glob = static_cast<GlobStruct*>(pGetGlobPtr());
+	ASSERT_NE(glob, nullptr);
+	char savedUnpack[_MAX_PATH] = {};
+	memcpy(savedUnpack, glob->pEXEUnpackDirectory, sizeof(savedUnpack));
+	glob->pEXEUnpackDirectory[0] = '\0';
+	{
+		namespace fs = std::filesystem;
+		const fs::path tempDir = fs::temp_directory_path() /
+			("dbp_enc_empty_unpack_" + std::to_string(GetCurrentProcessId()));
+		std::error_code ec;
+		fs::remove_all(tempDir, ec);
+		fs::create_directories(tempDir, ec);
+		const fs::path victim = tempDir / "_e_keep.dat";
+		{ std::ofstream out(victim, std::ios::binary); out << "keep"; }
+		char vBuf[_MAX_PATH] = {};
+		const std::string vStr = victim.string();
+		ASSERT_LT(vStr.size(), sizeof(vBuf));
+		memcpy(vBuf, vStr.c_str(), vStr.size() + 1);
+		pEncryptDecrypt(vBuf, true, false);
+		EXPECT_TRUE(fs::exists(victim));
+		fs::remove_all(tempDir, ec);
+	}
+	memcpy(glob->pEXEUnpackDirectory, savedUnpack, sizeof(savedUnpack));
+
+	// GetDXVer$ with oversized lpDirectXVersionString must not trigger _invoke_watson.
+	std::string longDx(300, '9');
+	LPSTR savedDx = glob->lpDirectXVersionString;
+	glob->lpDirectXVersionString = longDx.data();
+	DWORD_PTR dxOut = pGetDXVer(0);
+	glob->lpDirectXVersionString = savedDx;
+	ASSERT_NE(dxOut, 0u);
+	EXPECT_EQ(strlen(reinterpret_cast<const char*>(dxOut)), 255u);
+	pFreeSS(dxOut);
+
+	// EncryptDecrypt with a long extension (> 31 chars) must not corrupt/abort.
+	std::string longExt = "_e_nonexistent." + std::string(40, 'x');
+	pEncryptDecrypt(longExt.data(), false, false);
+}
+
+TEST_F(DBProCoreStringArrayFixture, EncryptDecryptRejectsDotInDirectoryAsExtensionAndLongExt) {
+	namespace fs = std::filesystem;
+	const fs::path tempDir = fs::temp_directory_path() /
+		("dbp_enc_ext_test_" + std::to_string(GetCurrentProcessId()));
+	std::error_code ec;
+	fs::remove_all(tempDir, ec);
+	const fs::path unpackDir = tempDir / "unpack";
+	const fs::path dotDir = tempDir / "dir.v2";
+	fs::create_directories(unpackDir, ec);
+	fs::create_directories(dotDir, ec);
+	const fs::path noExtFile = dotDir / "_e_noext";
+	{
+		std::ofstream out(noExtFile, std::ios::binary);
+		out << "hello";
+	}
+	auto* glob = static_cast<GlobStruct*>(pGetGlobPtr());
+	ASSERT_NE(glob, nullptr);
+	char savedUnpack[_MAX_PATH] = {};
+	memcpy(savedUnpack, glob->pEXEUnpackDirectory, sizeof(savedUnpack));
+	const std::string unpackStr = unpackDir.string();
+	ASSERT_LT(unpackStr.size(), sizeof(glob->pEXEUnpackDirectory));
+	memcpy(glob->pEXEUnpackDirectory, unpackStr.c_str(), unpackStr.size() + 1);
+
+	char buf[_MAX_PATH] = {};
+	const std::string srcStr = noExtFile.string();
+	ASSERT_LT(srcStr.size(), sizeof(buf));
+	memcpy(buf, srcStr.c_str(), srcStr.size() + 1);
+	pEncryptDecrypt(buf, false, false);
+	// Must write unpack\decrypted (no bogus ".v2\_e_noext" suffix).
+	EXPECT_EQ(fs::path(buf).filename().string(), "decrypted") << "buf=" << buf;
+
+	// Long extension (> 31 chars) must NOT silently truncate/drop decryption;
+	// leaving szStringAddress unchanged signals failure cleanly.
+	const fs::path longExtFile = tempDir / ("_e_file." + std::string(40, 'x'));
+	{ std::ofstream out(longExtFile, std::ios::binary); out << "hello"; }
+	char longBuf[_MAX_PATH] = {};
+	const std::string longStr = longExtFile.string();
+	ASSERT_LT(longStr.size(), sizeof(longBuf));
+	memcpy(longBuf, longStr.c_str(), longStr.size() + 1);
+	pEncryptDecrypt(longBuf, false, false);
+	EXPECT_EQ(std::string(longBuf), longStr);
+
+	memcpy(glob->pEXEUnpackDirectory, savedUnpack, sizeof(savedUnpack));
+	fs::remove_all(tempDir, ec);
+}
+
+TEST(DBProCoreSourceHygieneTest, SharedCoreUsesImmortalLiveArrayRegistryAndNoUnsafeCrt) {
+	const std::filesystem::path coreDir =
+		std::filesystem::path(DBP_TEST_SOURCE_ROOT) /
+		"Dark Basic Public Shared" / "Dark Basic Pro SDK" / "Shared" / "Core";
+	ASSERT_TRUE(std::filesystem::is_directory(coreDir)) << coreDir.string();
+
+	const std::regex unsafeUnbounded(R"((^|[^a-zA-Z0-9_])(strcpy|sprintf|strcat|vsprintf|wsprintf|wsprintfA|wsprintfW)\s*\()");
+	const std::regex unsafeSecureOrLegacy(R"((^|[^a-zA-Z0-9_])(strcpy_s|strcat_s|sprintf_s|vsprintf_s|strncpy)\s*\()");
+	int filesChecked = 0;
+	int liveArrayCallSites = 0;
+
+	for (const auto& entry : std::filesystem::directory_iterator(coreDir)) {
+		if (!entry.is_regular_file()) continue;
+		const auto ext = entry.path().extension().string();
+		if (ext != ".cpp" && ext != ".h" && ext != ".hpp") continue;
+
+		std::ifstream in(entry.path(), std::ios::binary);
+		ASSERT_TRUE(in.good()) << entry.path().string();
+		const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		const std::string stripped = StripCommentsAndLiterals(raw);
+		const std::string fname = entry.path().filename().string();
+		const bool strictFile = (fname == "DBDLLCore.cpp" || fname == "EncryptedFile.h");
+
+		std::istringstream iss(stripped);
+		std::string line;
+		size_t lineNo = 0;
+		while (std::getline(iss, line)) {
+			++lineNo;
+			EXPECT_FALSE(std::regex_search(line, unsafeUnbounded))
+				<< fname << ":" << lineNo << " -> " << line;
+			if (strictFile) {
+				EXPECT_FALSE(std::regex_search(line, unsafeSecureOrLegacy))
+					<< fname << ":" << lineNo << " -> " << line;
+			}
+			if (fname == "DBDLLCore.cpp") {
+				EXPECT_EQ(line.find("static AllocationRegistry g_liveArrays;"), std::string::npos)
+					<< fname << ":" << lineNo << " must not declare destructible global g_liveArrays";
+				if (line.find("GetLiveArrayRegistry()") != std::string::npos &&
+					line.find("static AllocationRegistry&") == std::string::npos) {
+					++liveArrayCallSites;
+				}
+			}
+		}
+		++filesChecked;
+	}
+
+	EXPECT_GT(filesChecked, 0);
+	EXPECT_GE(liveArrayCallSites, 3);
 }
