@@ -44,7 +44,7 @@ Describe "FPSC package deployment layout" -Tag 'deploy', 'package' {
         }
 
         function script:Invoke-PackageMode {
-            param([string]$ProjectDir, [switch]$WithFilesDir, [string]$DbpakName)
+            param([string]$ProjectDir, [switch]$WithFilesDir, [string]$EditorDir)
             $arguments = @(
                 "-DMODE=package"
                 "-DFPSC_PROJECT_DIR=$ProjectDir"
@@ -52,6 +52,7 @@ Describe "FPSC package deployment layout" -Tag 'deploy', 'package' {
             if ($WithFilesDir) {
                 $arguments += "-DFPSC_FILES_DIR=$(Join-Path $ProjectDir 'Files')"
             }
+            if ($EditorDir) { $arguments += "-DFPSC_EDITOR_FILES_DIR=$EditorDir" }
             $arguments += "-DFPSC_ARTIFACT_NAME=$($script:ArtifactName)"
             $arguments += "-P"
             $arguments += $script:SyncScript
@@ -77,6 +78,30 @@ Describe "FPSC package deployment layout" -Tag 'deploy', 'package' {
         finally {
             Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
         }
+    }
+
+    It "Restores the editor package when its reference cannot be replaced" {
+        $root = script:New-PackageFixture
+        try {
+            $editor = (New-Item -ItemType Directory (Join-Path $root 'editor')).FullName
+            $exe = Join-Path $editor "$($script:ArtifactName).exe"
+            $ref = Join-Path $editor "$($script:ArtifactName).dbpakref"
+            [IO.File]::WriteAllText($exe, 'old exe')
+            [IO.File]::WriteAllText($ref, 'old ref')
+            $lock = [IO.File]::OpenRead($ref)
+            try {
+                script:Invoke-PackageMode -ProjectDir $root -EditorDir $editor | Should -Not -Be 0
+            } finally { $lock.Dispose() }
+            [IO.File]::ReadAllText($exe) | Should -Be 'old exe'
+            [IO.File]::ReadAllText($ref) | Should -Be 'old ref'
+            @(Get-ChildItem -LiteralPath $editor -Force).Count | Should -Be 2
+
+            script:Invoke-PackageMode -ProjectDir $root -EditorDir $editor | Should -Be 0
+            foreach ($file in Get-ChildItem -LiteralPath $root -File) {
+                (Get-FileHash -LiteralPath (Join-Path $editor $file.Name)).Hash |
+                    Should -Be (Get-FileHash -LiteralPath $file.FullName).Hash
+            }
+        } finally { Remove-Item -LiteralPath $root -Recurse -Force }
     }
 
     It "Does not require a Files directory" {

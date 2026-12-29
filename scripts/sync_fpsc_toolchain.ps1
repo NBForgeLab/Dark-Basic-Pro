@@ -15,7 +15,8 @@
       - FPS-Creator-Classic\...\Compiler\DarkEXE.exe is treated as legacy-required
         (per fpsc-toolchain.package.json) and skipped unless -IncludeLegacyDarkExe
         is explicitly specified.
-      - -Sync stages and verifies copies, backs up overwritten targets, rolls back
+      - -Sync requires -UpdateManifest if pins would drift. It stages and verifies
+        copies, backs up overwritten targets, rolls back
         every change if any copy or verification fails, and only writes
         fpsc-toolchain.package.json (-UpdateManifest) after all binary copies pass.
       - -UpdateManifest enforces lowercase 64-char hex expectedSha256 (matching
@@ -85,10 +86,7 @@ function Get-CachedSha256 {
     return $hashCache[$Path]
 }
 
-function Get-UncachedSha256 {
-    param([Parameter(Mandatory)][string]$Path)
-    return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
-}
+. (Join-Path $PSScriptRoot "DbpFilePublication.ps1")
 
 # Build canonical source lookup (case-insensitive keys -> FileInfo).
 $sourceExes = [System.Collections.Generic.Dictionary[string, System.IO.FileInfo]]::new(
@@ -98,9 +96,6 @@ foreach ($exeName in @('DBPCompiler.exe', 'DarkEXE.exe', 'DBPDebugger.exe')) {
     if (Test-Path -LiteralPath $candidate -PathType Leaf) {
         $sourceExes[$exeName] = Get-Item -LiteralPath $candidate
     }
-}
-if (-not $sourceExes.ContainsKey('DBPCompiler.exe')) {
-    throw "Required source binary missing: $(Join-Path $BuildBinDir 'DBPCompiler.exe')"
 }
 
 # Fresh plugin DLLs always land in bin\Release\plugins (never plugins-licensed / plugins-user).
@@ -114,21 +109,75 @@ if (-not $sourcePlugins.ContainsKey('DBProCore.dll')) {
 }
 
 # Validate manifest JSON and determine whether FPSC Compiler\DarkEXE.exe is legacy-required.
+$ManifestPath = (Get-Item -LiteralPath $ManifestPath).FullName
 $rawBytes = [System.IO.File]::ReadAllBytes($ManifestPath)
 $hasUtf8Bom = ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF)
-$utf8Encoding = [System.Text.UTF8Encoding]::new($hasUtf8Bom)
+$utf8Encoding = [System.Text.UTF8Encoding]::new($hasUtf8Bom, $true)
 $manifestText = $utf8Encoding.GetString(
     $rawBytes,
     $(if ($hasUtf8Bom) { 3 } else { 0 }),
     $rawBytes.Length - $(if ($hasUtf8Bom) { 3 } else { 0 }))
 $manifestObj = $manifestText | ConvertFrom-Json -ErrorAction Stop
 
+$fpscCompilerDir = Join-Path $FpscRoot 'Dark Basic Pro Shared\Dark Basic Pro\Compiler'
+$fpscProjectFilesDir = Join-Path $FpscRoot 'Dark Basic Pro Shared\Dark Basic Pro\Projects\FPSCREATOR\Files'
+$fpscEditorFilesDir = Join-Path $FpscRoot 'FPS Creator Editor\Files'
+
+# Compiler trees retain the package layout. Runtime mirrors flatten the DLLs
+# into plugins. Only declared DLLs can create new entries in those directories.
+$requiredPlugins = @{ plugins = @{}; 'plugins-licensed' = @{}; 'plugins-user' = @{} }
+$runtimePlugins = @{}
+$requiredExes = @('DBPCompiler.exe', 'DarkEXE.exe')
+$artifacts = @{}
 $darkExeLegacyRequired = $true
-$darkExeEntry = @($manifestObj.artifacts | Where-Object {
-    $_.id -eq 'dark-exe' -or ($_.root -eq 'fpscCompiler' -and $_.path -eq 'DarkEXE.exe')
-}) | Select-Object -First 1
-if ($null -ne $darkExeEntry -and $darkExeEntry.provenanceClass -ne 'legacy-required') {
-    $darkExeLegacyRequired = $false
+$manifestPins = New-Object System.Collections.Generic.List[object]
+foreach ($entry in $manifestObj.artifacts) {
+    $relative = $entry.path.Replace('\', '/')
+    if ($entry.root -ne 'fpscCompiler' -or $relative -notmatch '\A(?:[a-z0-9_-]+/)?[a-z0-9_-][a-z0-9_. -]*\.[a-z0-9]+\z') {
+        throw "Unsupported package artifact: $($entry.root)/$relative"
+    }
+    if ($artifacts.ContainsKey($entry.id)) { throw "Duplicate artifact id: $($entry.id)" }
+    $artifacts[$entry.id] = $entry
+    if (-not $entry.required) { continue }
+    $source = $null
+    if ($relative -match '^(plugins(?:-licensed|-user)?)/([^/]+\.dll)$') {
+        $subdir = $Matches[1]
+        $name = $Matches[2]
+        if (-not $sourcePlugins.ContainsKey($name)) {
+            throw "Required source binary missing: $(Join-Path $sourcePluginsDir $name)"
+        }
+        $source = $sourcePlugins[$name]
+        $requiredPlugins[$subdir][$name] = $name
+        $runtimePlugins[$name] = $name
+    } elseif ($relative -in 'DBPCompiler.exe', 'DarkEXE.exe', 'DBPDebugger.exe') {
+        if ($relative -notin $requiredExes) { $requiredExes += $relative }
+        if (-not $sourceExes.ContainsKey($relative)) {
+            throw "Required source binary missing: $(Join-Path $BuildBinDir $relative)"
+        }
+        $source = $sourceExes[$relative]
+        if ($relative -eq 'DarkEXE.exe') {
+            $darkExeLegacyRequired = $entry.provenanceClass -eq 'legacy-required'
+            if ($darkExeLegacyRequired -and -not $IncludeLegacyDarkExe) { $source = $null }
+        }
+    }
+    $destination = Join-Path $fpscCompilerDir $relative
+    if (-not $source -and -not (Test-Path -LiteralPath $destination -PathType Leaf)) {
+        throw "Required retained artifact missing: $destination"
+    }
+    if ($entry.PSObject.Properties['expectedSha256'] -or $entry.id -in 'dbp-compiler', 'dbpro-core') {
+        if ($source) {
+            $manifestPins.Add([pscustomobject]@{ Id = $entry.id; RelPath = $relative; Source = $source })
+        } elseif ($entry.expectedSha256 -cne (Get-CachedSha256 $destination)) {
+            throw "Retained artifact hash mismatch: $destination"
+        }
+    }
+}
+foreach ($id in 'dbp-compiler', 'dbpro-core') {
+    $expectedPath = if ($id -eq 'dbp-compiler') { 'DBPCompiler.exe' } else { 'plugins/DBProCore.dll' }
+    if (-not $artifacts.ContainsKey($id) -or -not $artifacts[$id].required -or
+        $artifacts[$id].path.Replace('\', '/') -ne $expectedPath) {
+        throw "Missing or invalid required artifact '$id' ($expectedPath)"
+    }
 }
 
 $targets = New-Object System.Collections.Generic.List[object]
@@ -159,8 +208,7 @@ function Add-DirectoryTargets {
         [string[]]$MandatoryRootExes = @(),
         [switch]$IncludeRootCoreDll,
         [string[]]$PluginSubdirs = @(),
-        [string[]]$RequiredSubdirs = @('plugins'),
-        [switch]$RequireCoreInPlugins,
+        [hashtable]$PluginMap,
         [switch]$SkipLegacyDarkExe
     )
     if (-not (Test-Path -LiteralPath $BaseDir -PathType Container)) {
@@ -176,6 +224,9 @@ function Add-DirectoryTargets {
 
     foreach ($exeName in $RootExeNames) {
         if (-not $sourceExes.ContainsKey($exeName)) {
+            if ($MandatoryRootExes -contains $exeName) {
+                throw "Required source binary missing: $(Join-Path $BuildBinDir $exeName)"
+            }
             continue
         }
         $isMandatory = $MandatoryRootExes -contains $exeName
@@ -200,56 +251,48 @@ function Add-DirectoryTargets {
     foreach ($subdir in $PluginSubdirs) {
         $subPath = Join-Path $BaseDir $subdir
         if (-not (Test-Path -LiteralPath $subPath -PathType Container)) {
-            if ($RequiredSubdirs -contains $subdir) {
+            if ($subdir -eq 'plugins' -or $PluginMap[$subdir].Count) {
                 throw "Required plugin subdirectory not found ($Scope): $subPath"
             }
             continue
         }
-        $seenCore = $false
+        $missing = $PluginMap[$subdir].Clone()
         foreach ($file in (Get-ChildItem -LiteralPath $subPath -File -Filter '*.dll')) {
             if ($sourcePlugins.ContainsKey($file.Name)) {
                 Add-Target -Scope $Scope -RelativePath "$subdir\$($file.Name)" -Source $sourcePlugins[$file.Name] -DestinationPath $file.FullName
-                if ($file.Name -ieq 'DBProCore.dll') {
-                    $seenCore = $true
-                }
+                $missing.Remove($file.Name)
             }
         }
-        if ($RequireCoreInPlugins -and $subdir -ieq 'plugins' -and -not $seenCore) {
-            Add-Target -Scope $Scope -RelativePath 'plugins\DBProCore.dll' -Source $sourcePlugins['DBProCore.dll'] -DestinationPath (Join-Path $subPath 'DBProCore.dll')
+        foreach ($name in $missing.Values) {
+            $source = $sourcePlugins[$name]
+            $leaf = if ($Scope -eq 'fpsc-compiler') { $name } else { $source.Name }
+            Add-Target -Scope $Scope -RelativePath "$subdir\$leaf" -Source $source -DestinationPath (Join-Path $subPath $leaf)
         }
     }
 }
 
-$fpscCompilerDir = Join-Path $FpscRoot 'Dark Basic Pro Shared\Dark Basic Pro\Compiler'
-$fpscProjectFilesDir = Join-Path $FpscRoot 'Dark Basic Pro Shared\Dark Basic Pro\Projects\FPSCREATOR\Files'
-$fpscEditorFilesDir = Join-Path $FpscRoot 'FPS Creator Editor\Files'
-
 Add-DirectoryTargets -Scope 'install-compiler' -BaseDir $InstallCompilerDir `
     -RootExeNames @('DBPCompiler.exe', 'DarkEXE.exe', 'DBPDebugger.exe') `
-    -MandatoryRootExes @('DBPCompiler.exe', 'DarkEXE.exe') `
+    -MandatoryRootExes $requiredExes `
     -PluginSubdirs @('plugins', 'plugins-licensed', 'plugins-user') `
-    -RequiredSubdirs @('plugins') `
-    -RequireCoreInPlugins
+    -PluginMap $requiredPlugins
 
 Add-DirectoryTargets -Scope 'fpsc-compiler' -BaseDir $fpscCompilerDir `
     -RootExeNames @('DBPCompiler.exe', 'DarkEXE.exe', 'DBPDebugger.exe') `
-    -MandatoryRootExes @('DBPCompiler.exe', 'DarkEXE.exe') `
+    -MandatoryRootExes $requiredExes `
     -PluginSubdirs @('plugins', 'plugins-licensed', 'plugins-user') `
-    -RequiredSubdirs @('plugins') `
-    -RequireCoreInPlugins `
+    -PluginMap $requiredPlugins `
     -SkipLegacyDarkExe:($darkExeLegacyRequired -and -not $IncludeLegacyDarkExe)
 
 Add-DirectoryTargets -Scope 'fpsc-project-files' -BaseDir $fpscProjectFilesDir `
     -IncludeRootCoreDll `
     -PluginSubdirs @('plugins') `
-    -RequiredSubdirs @('plugins') `
-    -RequireCoreInPlugins
+    -PluginMap @{ plugins = $runtimePlugins }
 
 Add-DirectoryTargets -Scope 'fpsc-editor-files' -BaseDir $fpscEditorFilesDir `
     -IncludeRootCoreDll `
     -PluginSubdirs @('plugins') `
-    -RequiredSubdirs @('plugins') `
-    -RequireCoreInPlugins
+    -PluginMap @{ plugins = $runtimePlugins }
 
 $okCount = 0
 $syncedCount = 0
@@ -267,11 +310,10 @@ $pendingCopies = New-Object System.Collections.Generic.List[object]
 foreach ($target in $sortedTargets) {
     $display = "$($target.Scope)\$($target.RelativePath)"
     if ($target.SkipLegacy) {
-        $dstHash = if (Test-Path -LiteralPath $target.DestinationPath -PathType Leaf) {
-            Get-CachedSha256 $target.DestinationPath
-        } else {
-            'MISSING'
+        if (-not (Test-Path -LiteralPath $target.DestinationPath -PathType Leaf)) {
+            throw "Required retained artifact missing: $display"
         }
+        $dstHash = Get-CachedSha256 $target.DestinationPath
         Write-Host ("[SKIPPED-LEGACY]  {0}  dst={1}" -f $display, $dstHash)
         $skippedLegacyCount++
         continue
@@ -320,10 +362,6 @@ foreach ($target in $sortedTargets) {
 # Validate manifest pins before mutating anything.
 $updatedText = $manifestText
 $manifestEdits = New-Object System.Collections.Generic.List[object]
-$manifestPins = @(
-    [pscustomobject]@{ Id = 'dbp-compiler'; RelPath = 'DBPCompiler.exe'; Source = $sourceExes['DBPCompiler.exe'] }
-    [pscustomobject]@{ Id = 'dbpro-core'; RelPath = 'plugins/DBProCore.dll'; Source = $sourcePlugins['DBProCore.dll'] }
-)
 foreach ($pin in $manifestPins) {
     $srcHash = Get-CachedSha256 $pin.Source.FullName
     $escapedId = [regex]::Escape($pin.Id)
@@ -357,80 +395,39 @@ foreach ($pin in $manifestPins) {
     }
 }
 
-if ($isSyncMode -and $pendingCopies.Count -gt 0) {
-    $backupRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("dbp-sync-bak-" + [guid]::NewGuid().ToString("N"))
-    New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
-    $applied = New-Object System.Collections.Generic.List[object]
+if ($isSyncMode -and $UpdateManifest -and $updatedText -cne $manifestText) {
+    # Commit the manifest last, under the same rollback boundary as the DLLs.
+    $null = $updatedText | ConvertFrom-Json -ErrorAction Stop
+    [byte[]]$manifestBytes = $utf8Encoding.GetPreamble() + $utf8Encoding.GetBytes($updatedText)
+    $sha = [Security.Cryptography.SHA256]::Create()
     try {
-        # Back up and stage verified copies before overwriting any live target.
-        $idx = 0
-        foreach ($op in $pendingCopies) {
-            $dstDir = Split-Path -Parent $op.DestinationPath
-            if (-not (Test-Path -LiteralPath $dstDir)) {
-                New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
-            }
-            $backupPath = $null
-            if ($op.Existed) {
-                $backupPath = Join-Path $backupRoot ("bak-{0}.bin" -f $idx)
-                [System.IO.File]::Copy($op.DestinationPath, $backupPath, $true)
-            }
-            $stagePath = Join-Path $dstDir (".dbp-sync-{0}-{1}.tmp" -f [guid]::NewGuid().ToString("N"), $idx)
-            [System.IO.File]::Copy($op.SourcePath, $stagePath, $true)
-            $stageHash = Get-UncachedSha256 $stagePath
-            if ($stageHash -ne $op.SourceHash) {
-                Remove-Item -LiteralPath $stagePath -Force -ErrorAction SilentlyContinue
-                throw "Staged hash mismatch for $($op.Display) ($stageHash != $($op.SourceHash))"
-            }
-            $op | Add-Member -NotePropertyName BackupPath -NotePropertyValue $backupPath -Force
-            $op | Add-Member -NotePropertyName StagePath -NotePropertyValue $stagePath -Force
-            $idx++
-        }
+        $pendingCopies.Add([pscustomobject]@{
+            Display = 'package manifest'
+            Content = $manifestBytes
+            DestinationPath = $ManifestPath
+            SourcePath = $null
+            SourceHash = [BitConverter]::ToString($sha.ComputeHash($manifestBytes)).Replace('-', '').ToLowerInvariant()
+            OldHash = [BitConverter]::ToString($sha.ComputeHash($rawBytes)).Replace('-', '').ToLowerInvariant()
+            Existed = $true
+        })
+    } finally {
+        $sha.Dispose()
+    }
+}
 
-        # Apply staged copies while preserving exact existing NTFS filename casing.
-        foreach ($op in $pendingCopies) {
-            $applied.Add($op)
-            [System.IO.File]::Copy($op.StagePath, $op.DestinationPath, $true)
-            $verifyHash = Get-UncachedSha256 $op.DestinationPath
-            if ($verifyHash -ne $op.SourceHash) {
-                throw "Hash verification failed after copying $($op.Display) ($verifyHash != $($op.SourceHash))"
-            }
-            $hashCache[$op.DestinationPath] = $verifyHash
-            Write-Host ("[SYNCED]          {0}  {1} -> {2}" -f $op.Display, $op.OldHash, $verifyHash)
+if ($isSyncMode -and $pendingCopies.Count -gt 0) {
+    if ($manifestEdits.Status -contains 'DRIFT') {
+        throw 'Manifest pins would drift. Use -Sync -UpdateManifest to publish the new hashes.'
+    }
+    Publish-DbpFiles -PendingCopies $pendingCopies
+    foreach ($op in $pendingCopies) {
+        if ($op.SourcePath) {
+            Write-Host ("[SYNCED]          {0}  {1} -> {2}" -f $op.Display, $op.OldHash, $op.SourceHash)
             $syncedCount++
-        }
-    }
-    catch {
-        $syncError = $_
-        # Roll back every target touched in this transaction in reverse order.
-        for ($r = $applied.Count - 1; $r -ge 0; $r--) {
-            $op = $applied[$r]
-            try {
-                if ($op.Existed -and $op.BackupPath -and (Test-Path -LiteralPath $op.BackupPath -PathType Leaf)) {
-                    [System.IO.File]::Copy($op.BackupPath, $op.DestinationPath, $true)
-                } elseif (-not $op.Existed -and (Test-Path -LiteralPath $op.DestinationPath -PathType Leaf)) {
-                    Remove-Item -LiteralPath $op.DestinationPath -Force -ErrorAction SilentlyContinue
-                }
-            }
-            catch {
-                Write-Warning "Rollback failed for $($op.Display): $_"
-            }
-        }
-        throw $syncError
-    }
-    finally {
-        foreach ($op in $pendingCopies) {
-            if (($op.PSObject.Properties.Name -contains 'StagePath') -and $op.StagePath -and
-                (Test-Path -LiteralPath $op.StagePath -PathType Leaf)) {
-                Remove-Item -LiteralPath $op.StagePath -Force -ErrorAction SilentlyContinue
-            }
-        }
-        if (Test-Path -LiteralPath $backupRoot) {
-            Remove-Item -LiteralPath $backupRoot -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 }
 
-# Report / atomically commit manifest updates ONLY after all binary copies succeed.
 foreach ($edit in $manifestEdits) {
     switch ($edit.Status) {
         'OK' {
@@ -448,26 +445,10 @@ foreach ($edit in $manifestEdits) {
     }
 }
 
-if ($manifestUpdatedCount -gt 0) {
-    # Validate JSON integrity before writing back atomically.
-    $null = $updatedText | ConvertFrom-Json -ErrorAction Stop
-    $manifestDir = Split-Path -Parent ([System.IO.Path]::GetFullPath($ManifestPath))
-    $manifestTmp = Join-Path $manifestDir (".manifest-{0}.tmp" -f [guid]::NewGuid().ToString("N"))
-    try {
-        [System.IO.File]::WriteAllText($manifestTmp, $updatedText, $utf8Encoding)
-        [System.IO.File]::Copy($manifestTmp, $ManifestPath, $true)
-    }
-    finally {
-        if (Test-Path -LiteralPath $manifestTmp -PathType Leaf) {
-            Remove-Item -LiteralPath $manifestTmp -Force -ErrorAction SilentlyContinue
-        }
-    }
-}
-
 Write-Host ("Summary: ok={0} synced={1} drift={2} missing={3} skippedLegacy={4} manifestDrift={5} manifestUpdated={6}" -f `
     $okCount, $syncedCount, $driftCount, $missingCount, $skippedLegacyCount, $manifestDriftCount, $manifestUpdatedCount)
 
-if (-not $isSyncMode -and ($driftCount -gt 0 -or $missingCount -gt 0 -or $manifestDriftCount -gt 0)) {
+if ($driftCount -gt 0 -or $missingCount -gt 0 -or $manifestDriftCount -gt 0) {
     exit 1
 }
 exit 0

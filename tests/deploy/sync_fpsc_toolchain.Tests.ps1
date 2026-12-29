@@ -9,6 +9,12 @@ Describe "FPSC toolchain sync and drift audit" -Tag 'deploy', 'toolchain' {
             return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
         }
 
+        function script:Get-FixtureSnapshot([string]$Root) {
+            Get-ChildItem -LiteralPath $Root -File -Recurse -Force | Sort-Object FullName | ForEach-Object {
+                "$($_.FullName) $(script:Get-HexSha256 $_.FullName)"
+            }
+        }
+
         function script:Write-Bytes([string]$Path, [string]$Text) {
             $dir = Split-Path -Parent $Path
             if (-not (Test-Path -LiteralPath $dir)) {
@@ -155,6 +161,100 @@ Describe "FPSC toolchain sync and drift audit" -Tag 'deploy', 'toolchain' {
                 ExitCode = $LASTEXITCODE
                 Output = ($output | Out-String)
             }
+        }
+    }
+
+    It "Rejects missing mandatory <Relative> under <Scope>" -ForEach @(
+        @{ Scope = 'BuildBinDir'; Relative = 'DarkEXE.exe' }
+        @{ Scope = 'BuildBinDir'; Relative = 'plugins\DBProSystemDebug.dll' }
+        @{ Scope = 'FpscCompilerDir'; Relative = 'DarkEXE.exe' }
+        @{ Scope = 'FpscCompilerDir'; Relative = 'plugins\dbprosystemdebug.dll' }
+        @{ Scope = 'FpscEditorFilesDir'; Relative = 'plugins\dbprosystemdebug.dll' }
+        @{ Scope = 'FpscProjectFilesDir'; Relative = 'plugins\dbprosystemdebug.dll' }
+        @{ Scope = 'InstallCompilerDir'; Relative = 'plugins\DBProSystemDebug.dll' }
+    ) {
+        $fx = script:New-ToolchainFixture -Aligned
+        try {
+            $target = Join-Path $fx.$Scope $Relative
+            Remove-Item -LiteralPath $target
+            $result = script:Invoke-SyncTool $fx @('-Check')
+            $result.ExitCode | Should -Not -Be 0
+            $result.Output | Should -Match ([regex]::Escape((Split-Path $target -Leaf)))
+            $sync = script:Invoke-SyncTool $fx @('-Sync', '-UpdateManifest')
+            if ($Scope -eq 'BuildBinDir' -or $Relative -eq 'DarkEXE.exe') {
+                $sync.ExitCode | Should -Not -Be 0
+            } else {
+                $sync.ExitCode | Should -Be 0 -Because $sync.Output
+                [IO.File]::ReadAllText($target) | Should -Be 'system-v2'
+            }
+        } finally {
+            Remove-Item -LiteralPath $fx.Root -Recurse -Force
+        }
+    }
+
+    It "Refuses to publish binaries when pins would drift without -UpdateManifest" {
+        $fx = script:New-ToolchainFixture
+        try {
+            $before = script:Get-FixtureSnapshot $fx.Root
+            $result = script:Invoke-SyncTool $fx @('-Sync')
+            $result.ExitCode | Should -Not -Be 0
+            $result.Output | Should -Match '-UpdateManifest'
+            (script:Get-FixtureSnapshot $fx.Root) | Should -BeExactly $before
+        } finally {
+            Remove-Item -LiteralPath $fx.Root -Recurse -Force
+        }
+    }
+
+    It "Requires retained support files and maps licensed plugins to compiler and runtime directories" {
+        $fx = script:New-ToolchainFixture -Aligned
+        try {
+            $manifest = $fx.OriginalManifest | ConvertFrom-Json
+            $manifest.artifacts += @(
+                @{ id = 'setup'; root = 'fpscCompiler'; path = 'setup.ini'; required = $true }
+                @{ id = 'lightmapper'; root = 'fpscCompiler'; path = 'plugins-licensed/LightMapper.dll'; required = $true }
+            )
+            script:Write-Bytes $fx.ManifestPath ($manifest | ConvertTo-Json -Depth 5)
+            $licensed = Join-Path $fx.FpscCompilerDir 'plugins-licensed\LightMapper.dll'
+            $runtime = Join-Path $fx.FpscEditorFilesDir 'plugins\LightMapper.dll'
+            Remove-Item -LiteralPath $licensed, $runtime
+            $result = script:Invoke-SyncTool $fx @('-Sync', '-UpdateManifest')
+            $result.ExitCode | Should -Not -Be 0
+            $result.Output | Should -Match 'setup.ini'
+            Test-Path -LiteralPath $licensed | Should -BeFalse
+            $setup = Join-Path $fx.FpscCompilerDir 'setup.ini'
+            script:Write-Bytes $setup 'retain-me'
+            script:Write-Bytes (Join-Path $fx.BuildBinDir 'plugins\Unlisted.dll') 'unlisted'
+            $result = script:Invoke-SyncTool $fx @('-Sync')
+            $result.ExitCode | Should -Be 0 -Because $result.Output
+            [IO.File]::ReadAllText($setup) | Should -Be 'retain-me'
+            [IO.File]::ReadAllText($licensed) | Should -Be 'lightmapper-v2'
+            [IO.File]::ReadAllText($runtime) | Should -Be 'lightmapper-v2'
+            @(Get-ChildItem -LiteralPath $fx.FpscRoot -Recurse -Filter Unlisted.dll).Count | Should -Be 0
+        } finally {
+            Remove-Item -LiteralPath $fx.Root -Recurse -Force
+        }
+    }
+
+    It "Restores overwritten files and removes newly published files on manifest sharing violation" {
+        $fx = script:New-ToolchainFixture
+        $missing = Join-Path $fx.FpscProjectFilesDir 'plugins\dbprosystemdebug.dll'
+        Remove-Item -LiteralPath $missing
+        $before = script:Get-FixtureSnapshot $fx.Root
+        $lock = [IO.File]::Open($fx.ManifestPath, 'Open', 'Read', 'Read')
+        try {
+            $result = script:Invoke-SyncTool $fx @('-Sync', '-UpdateManifest')
+            $result.ExitCode | Should -Not -Be 0
+            (script:Get-FixtureSnapshot $fx.Root) | Should -BeExactly $before
+            [IO.File]::ReadAllText($fx.ManifestPath) | Should -BeExactly $fx.OriginalManifest
+            foreach ($dir in $fx.InstallCompilerDir, $fx.FpscCompilerDir) {
+                [IO.File]::ReadAllText((Join-Path $dir 'DBPCompiler.exe')) | Should -Be 'compiler-v1'
+                [IO.File]::ReadAllText((Join-Path $dir 'plugins\DBProCore.dll')) | Should -Be 'core-v1'
+            }
+            Test-Path -LiteralPath $missing | Should -BeFalse
+            @(Get-ChildItem $fx.Root -Filter '.dbp-sync-*' -Recurse -Force).Count | Should -Be 0
+        } finally {
+            $lock.Dispose()
+            Remove-Item -LiteralPath $fx.Root -Recurse -Force
         }
     }
 

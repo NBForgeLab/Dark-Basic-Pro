@@ -8,9 +8,8 @@
 #   cmake -DMODE=package -DFPSC_PROJECT_DIR=<dir>
 #         -DFPSC_ARTIFACT_NAME=<base> -P dbp_deploy_sync.cmake
 #       Proves the freshly compiled project trio (exe, dbpakref, and the dbpak
-#       the dbpakref names) is complete in the project directory. Never writes:
-#       the compiler runs with that directory as its working directory, so it
-#       already emits the trio where the FPSC parent resolves the child from.
+#       the dbpakref names) is complete in the project directory. Optionally
+#       publishes the trio to the separate FPSC_EDITOR_FILES_DIR mirror.
 
 function(dbp_fail message)
     message(FATAL_ERROR "[dbp-deploy] ${message}")
@@ -161,11 +160,14 @@ elseif(MODE STREQUAL "package")
     dbp_require_file("${FPSC_PROJECT_DIR}/${dbpak_name}" "package")
     message(STATUS "[dbp-deploy] dbpakref references ${dbpak_name}")
 
-    if(DEFINED FPSC_EDITOR_FILES_DIR AND EXISTS "${FPSC_EDITOR_FILES_DIR}")
+    if(FPSC_EDITOR_FILES_DIR AND EXISTS "${FPSC_EDITOR_FILES_DIR}")
+        find_program(dbp_powershell NAMES pwsh powershell REQUIRED)
         execute_process(
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${exe_file}" "${FPSC_EDITOR_FILES_DIR}/${FPSC_ARTIFACT_NAME}.exe"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ref_file}" "${FPSC_EDITOR_FILES_DIR}/${FPSC_ARTIFACT_NAME}.dbpakref"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FPSC_PROJECT_DIR}/${dbpak_name}" "${FPSC_EDITOR_FILES_DIR}/${dbpak_name}"
+            COMMAND "${dbp_powershell}" -NoProfile -NonInteractive -ExecutionPolicy Bypass
+                -File "${CMAKE_CURRENT_LIST_DIR}/../scripts/publish_fpsc_package.ps1"
+                -ProjectDir "${FPSC_PROJECT_DIR}" -EditorDir "${FPSC_EDITOR_FILES_DIR}"
+                -Artifact "${FPSC_ARTIFACT_NAME}" -Package "${dbpak_name}"
+            COMMAND_ERROR_IS_FATAL ANY
         )
         message(STATUS "[dbp-deploy] synced trio to ${FPSC_EDITOR_FILES_DIR}")
     endif()
