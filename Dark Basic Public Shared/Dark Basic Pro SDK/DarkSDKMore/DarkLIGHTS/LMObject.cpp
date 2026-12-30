@@ -183,8 +183,7 @@ void LMObject::BuildPolyList( bool bFlatShaded )
 	sOffsetMap cOffsetMap;
 	GetFVFOffsetMap( pMesh, &cOffsetMap );
 
-	int iLMStage = 1;
-	if ( bShaded ) iLMStage = iBaseStage;
+	const int iLMStage = LightmapUVChannel();
 	const bool bHasLMStage = ( iLMStage >= 0 && iLMStage < 8 && cOffsetMap.dwTU [ iLMStage ] > 0 && cOffsetMap.dwTV [ iLMStage ] > 0 );
 	const bool bHasDiffuseStage = ( iLMStage == 1 && cOffsetMap.dwTU [ 0 ] > 0 && cOffsetMap.dwTV [ 0 ] > 0 );
 	
@@ -703,12 +702,7 @@ void LMObject::CreateTriOnlyAndApplyUVData ( void )
 		pPolyGroup = pPolyGroup->pNextGroup;
 	}
 
-	// channel to write to
-	int iStageForUV = iBaseStage;
-	if ( iBaseStage==1 )
-	{
-		int lee=42;
-	}
+	const int iStageForUV = LightmapUVChannel();
 
 	// make a tri-only new mesh contents
 	ConvertLocalMeshToVertsOnly ( pMesh );

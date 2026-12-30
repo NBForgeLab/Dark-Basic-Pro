@@ -29,6 +29,10 @@ private:
 	float fQuality;
 	bool bShaded;
 
+	// Fixed-function meshes keep diffuse UVs in channel 0. For shaders
+	// the caller supplies the lightmap channel explicitly.
+	int LightmapUVChannel() const noexcept { return bShaded ? iBaseStage : 1; }
+
 	float fObjCenX, fObjCenY, fObjCenZ, fObjRadius;
 
 	const Light* pLocalLightList;
