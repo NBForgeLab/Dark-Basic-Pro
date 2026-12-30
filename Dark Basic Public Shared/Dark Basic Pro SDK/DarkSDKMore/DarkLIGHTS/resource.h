@@ -43,6 +43,7 @@
 #define IDS_STRING139                   139
 #define IDS_STRING140                   140
 #define IDS_STRING141                   141
+#define IDS_STRING142                   142
 
 // Next default values for new objects
 // 

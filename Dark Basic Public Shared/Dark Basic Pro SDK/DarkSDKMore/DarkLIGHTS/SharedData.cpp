@@ -66,6 +66,11 @@ float SharedData::GetPercent( )
 
 void SharedData::SetTerminate( bool terminate )
 {
+	if (terminate)
+	{
+		BakeResult pending = BakeResult::Pending;
+		result.compare_exchange_strong(pending, BakeResult::Cancelled);
+	}
 	bTerminate.store(terminate, std::memory_order_release);
 }
 

@@ -185,6 +185,7 @@ BEGIN
     IDS_STRING59            "READ FILEMAP VALUE[%LS%?ReadFilemapValue@@YAK_K@Z%Filemap Name"
     IDS_STRING60            "READ FILEMAP STRING[%SS%?ReadFilemapString@@YA_K_K0@Z%Filemap Name"
     IDS_STRING61            "READ FILEMAP STRING$[%SS%?ReadFilemapString@@YA_K_K0@Z%Filemap Name"
+    IDS_STRING62            "FILE CONTENT HASH$[%SS%?FileContentHash@@YA_K_K0@Z%Filename"
 END
 
 #endif    // English (U.K.) resources

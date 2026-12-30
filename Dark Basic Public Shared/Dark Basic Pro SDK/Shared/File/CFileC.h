@@ -75,6 +75,7 @@ DARKSDK void	WriteFilemapValue				( DWORD_PTR pFilemapname, DWORD dwValue );
 DARKSDK void	WriteFilemapString				( DWORD_PTR pFilemapname, DWORD_PTR pString );
 DARKSDK void	WriteFilemap					( DWORD_PTR pFilemapname, DWORD dwValue, DWORD_PTR pString, int iWriteType );
 DARKSDK DWORD	ReadFilemapValue				( DWORD_PTR pFilemapname );
+DARKSDK DWORD_PTR FileContentHash(DWORD_PTR pDestStr, DWORD_PTR pFilename);
 DARKSDK DWORD_PTR ReadFilemapString( DWORD_PTR pDestStr, DWORD_PTR pFilemapname );
 
 DARKSDK void	OpenToRead						( int f, DWORD_PTR pFilename );

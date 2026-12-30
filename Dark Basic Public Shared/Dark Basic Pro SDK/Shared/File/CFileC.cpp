@@ -5,6 +5,7 @@
 
 #include <windows.h> 
 #include <windowsx.h>
+#include <bcrypt.h>
 #include "mmsystem.h"
 #include <cstdio>
 #include <cstdlib>
@@ -1538,6 +1539,61 @@ DARKSDK DWORD ReadFilemapValue ( DWORD_PTR pFilemapname )
 
 	// return data
 	return dwValue;
+}
+
+// Empty result means that no complete, stable file could be read.
+static bool HashFileContents(HANDLE file, char* output)
+{
+	BCRYPT_ALG_HANDLE algorithm = nullptr;
+	if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0)))
+		return false;
+
+	BCRYPT_HASH_HANDLE hash = nullptr;
+	bool ok = BCRYPT_SUCCESS(BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0));
+	BYTE buffer[32768];
+	while (ok)
+	{
+		DWORD count = 0;
+		ok = ReadFile(file, buffer, sizeof(buffer), &count, nullptr) != FALSE;
+		if (!ok || count == 0) break;
+		ok = BCRYPT_SUCCESS(BCryptHashData(hash, buffer, count, 0));
+	}
+	BYTE digest[32];
+	ok = ok && BCRYPT_SUCCESS(BCryptFinishHash(hash, digest, sizeof(digest), 0));
+	if (hash) BCryptDestroyHash(hash);
+	BCryptCloseAlgorithmProvider(algorithm, 0);
+	if (!ok) return false;
+
+	constexpr char hex[] = "0123456789abcdef";
+	for (size_t i = 0; i < sizeof(digest); ++i)
+	{
+		output[2*i] = hex[digest[i] >> 4];
+		output[2*i+1] = hex[digest[i] & 15];
+	}
+	output[2*sizeof(digest)] = '\0';
+	return true;
+}
+
+DARKSDK DWORD_PTR FileContentHash(DWORD_PTR pDestStr, DWORD_PTR pFilename)
+{
+	char result[65] = {};
+	char path[_MAX_PATH];
+	if (IsReadablePointer(pFilename) && TryCopyPath(path, sizeof(path), reinterpret_cast<const char*>(pFilename)))
+	{
+		if (g_pGlob && g_pGlob->UpdateFilenameFromVirtualTable)
+			g_pGlob->UpdateFilenameFromVirtualTable(path);
+		CheckForWorkshopFile(path);
+		HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, nullptr,
+			OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+		if (file != INVALID_HANDLE_VALUE)
+		{
+			HashFileContents(file, result);
+			CloseHandle(file);
+		}
+	}
+	if (pDestStr && g_pCreateDeleteStringFunction)
+		g_pCreateDeleteStringFunction(&pDestStr, 0);
+	return reinterpret_cast<DWORD_PTR>(GetReturnStringFromWorkString(result));
 }
 
 DARKSDK DWORD_PTR ReadFilemapString( DWORD_PTR pDestStr, DWORD_PTR pFilemapname )

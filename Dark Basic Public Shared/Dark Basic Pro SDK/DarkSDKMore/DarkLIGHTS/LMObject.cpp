@@ -1,5 +1,6 @@
 #include "DBPro Functions.h"
 
+#include "LMGlobal.h"
 #include "LMObject.h"
 #include "LMPolyGroup.h"
 #include "LMPoly.h"
@@ -565,7 +566,7 @@ void LMObject::CalculateLight( const Light *pLightList, const CollisionTreeLight
 	LMPolyGroup *pGroup = pPolyGroupList;
 	while ( pGroup )
 	{
-		if ( GetAsyncKeyState(VK_ESCAPE)!=0 ) break;
+		if ( darklights::CancelRequested() ) break;
 		pGroup->CalculateLight( pLightList, pColTree, iBlur, bPassInIgnoreNormals );
 		pGroup = pGroup->pNextGroup;
 	}
@@ -577,7 +578,7 @@ void LMObject::ApplyToTexture( )
 	LMPolyGroup *pGroup = pPolyGroupList;
 	while ( pGroup )
 	{
-		if ( GetAsyncKeyState(VK_ESCAPE)!=0 ) break;
+		if ( darklights::CancelRequested() ) break;
 		pGroup->ApplyToTexture( pLMTexture );
 		pGroup = pGroup->pNextGroup;
 	}

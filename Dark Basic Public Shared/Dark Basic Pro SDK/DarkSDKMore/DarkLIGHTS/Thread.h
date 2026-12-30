@@ -48,7 +48,7 @@ public:
 		}
 	}
 
-	void Start( )
+	bool Start( )
 	{
 		if ( pThread )
 		{
@@ -63,9 +63,10 @@ public:
 		{
 			delete pTS;
 			pThread = 0;
-			return;
+			return false;
 		}
 		pThread = h;
+		return true;
 	}
 
 	void Join( )

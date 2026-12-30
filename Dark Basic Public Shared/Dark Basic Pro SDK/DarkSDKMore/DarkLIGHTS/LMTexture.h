@@ -57,8 +57,8 @@ public:
 
 	void SetLumel( int u, int v, float red, float green, float blue );
 
-	void CopyToTexture( );
-	void SaveTexture( char* pFilename );
+	bool CopyToTexture( );
+	bool SaveTexture( char* pFilename );
 	IGGTexture* GetDXTextureRef( );
 	char* GetFilename( );
 

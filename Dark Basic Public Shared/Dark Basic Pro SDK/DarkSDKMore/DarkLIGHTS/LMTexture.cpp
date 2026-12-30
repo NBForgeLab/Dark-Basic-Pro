@@ -117,6 +117,8 @@ void LMTexture::New ( int sizeU, int sizeV )
 
 void LMTexture::Free ( )
 {
+	SAFE_RELEASE(pTexture);
+	SAFE_RELEASE(pTextureDDS);
 	if ( ppTexLumel && g_hLMHeap )
 	{
 		for ( int i = 0; i < iSizeU; i++ )
@@ -331,26 +333,16 @@ void LMTexture::SetLumel( int u, int v, float red, float green, float blue )
 	ppTexLumel[u][v].SetCol( red, green ,blue );
 }
 
-void LMTexture::CopyToTexture( )
+bool LMTexture::CopyToTexture( )
 {
 	#ifdef DX11
 	// create a staging texture for writing
 	GGSURFACE_DESC StagedDesc = { iSizeU, iSizeV, 1, 1, DXGIFORMATR8G8B8A8UNORM, 1, 0, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_WRITE, 0 };
 	HRESULT hRes = m_pD3D->CreateTexture2D( &StagedDesc, NULL, (ID3D11Texture2D**)&pTexture );
-	if ( pTexture==NULL )
-	{
-		char ws[512];
-		printf ( ws, "Error Creating Light Map Texture" );
-		MessageBox( NULL, ws, "Error", 0 ); exit(1);
-	}
-
-	// lock texture to write
+	if (FAILED(hRes) || !pTexture) return false;
 	D3D11_MAPPED_SUBRESOURCE d3dlr;
 	HRESULT hr = m_pImmediateContext->Map( pTexture, 0, D3D11_MAP_WRITE, 0, &d3dlr );
-	if ( FAILED( hr ) )
-	{
-		MessageBox( NULL, "Error Locking Texture", "Error", 0 ); exit(1);
-	}
+	if (FAILED(hr)) return false;
 	pPixels = ( DWORD* ) d3dlr.pData;
 	iPitch  = d3dlr.RowPitch / 4;
 	iWidth  = iSizeU;
@@ -390,14 +382,8 @@ void LMTexture::CopyToTexture( )
 			DXGI_FORMAT_BC1_UNORM, TEX_COMPRESS_DEFAULT, TEX_THRESHOLD_DEFAULT, convertedTexture );
 
 		// create new DDS DXT1 texture
-		CreateTexture(m_pD3D, convertedTexture.GetImages(), convertedTexture.GetImageCount(), convertedTexture.GetMetadata(), &pTextureDDS );
-		if ( pTextureDDS == NULL )
-		{
-			char pDetails[512];
-			strcpy ( pDetails, "pTextureDDS==NULL" );
-			MessageBox( NULL, "Failed To Create DDS Texture", pDetails, 0 );
-			exit(1);
-		}
+		if (SUCCEEDED(hr))
+			hr = CreateTexture(m_pD3D, convertedTexture.GetImages(), convertedTexture.GetImageCount(), convertedTexture.GetMetadata(), &pTextureDDS);
 	}
 #endif
 
@@ -406,32 +392,11 @@ void LMTexture::CopyToTexture( )
 	#else
 	const D3DPOOL stagingPool = IsD3D9ExDevice ( m_pD3D ) ? D3DPOOL_SYSTEMMEM : D3DPOOL_MANAGED;
 	HRESULT hRes = D3DXCreateTexture ( m_pD3D, iSizeU, iSizeV, 1, 0, GGFMT_A8R8G8B8, stagingPool, &pTexture );
-	if ( pTexture==NULL )
-	{
-		char wserr[512];
-		printf ( wserr, "HRES=%d", (int)hRes );
-		if ( hRes==D3DERR_INVALIDCALL ) strcpy ( wserr, "D3DERR_INVALIDCALL" );
-		if ( hRes==D3DERR_NOTAVAILABLE ) strcpy ( wserr, "D3DERR_NOTAVAILABLE" );
-		if ( hRes==D3DERR_OUTOFVIDEOMEMORY ) strcpy ( wserr, "D3DERR_OUTOFVIDEOMEMORY" );
-		if ( hRes==E_OUTOFMEMORY ) strcpy ( wserr, "E_OUTOFMEMORY" );
-		char ws[512];
-		printf ( ws, "Error Creating Light Map Texture : %s", wserr );
-		MessageBox( NULL, ws, "Error", 0 ); exit(1);
-	}
-
-	GGLOCKED_RECT	d3dlr;
+	if (FAILED(hRes) || !pTexture) return false;
+	GGLOCKED_RECT d3dlr;
 	D3DSURFACE_DESC desc;
-
-	if ( FAILED ( pTexture->GetLevelDesc ( 0, &desc ) ) )
-	{
-		MessageBox( NULL, "Error Getting Texture Description", "Error", 0 ); exit(1);
-	}
-
-	if ( FAILED ( pTexture->LockRect ( 0, &d3dlr, 0, 0 ) ) )
-	{
-		MessageBox( NULL, "Error Locking Texture", "Error", 0 ); exit(1);
-	}
-
+	if (FAILED(pTexture->GetLevelDesc(0, &desc)) || FAILED(pTexture->LockRect(0, &d3dlr, nullptr, 0)))
+		return false;
 	pPixels = ( DWORD* ) d3dlr.pBits;
 	iPitch  = d3dlr.Pitch / 4;
 	iWidth  = desc.Width;
@@ -447,7 +412,7 @@ void LMTexture::CopyToTexture( )
 		}
 	}
 	pPixels = NULL;
-	pTexture->UnlockRect ( NULL );
+	if (FAILED(pTexture->UnlockRect(0))) return false;
 
 	if ( ppTexLumel ) 
 	{
@@ -459,35 +424,22 @@ void LMTexture::CopyToTexture( )
 	if ( pNodeSpace ) delete pNodeSpace;
 	pNodeSpace = 0;
 
-	D3DXCreateTexture ( m_pD3D, iSizeU, iSizeV, 1, 0, GGFMT_DXT1, stagingPool, &pTextureDDS );
-	if ( pTextureDDS==NULL )
-	{
-		char pDetails[512];
-		strcpy ( pDetails, "pTextureDDS==NULL" );
-		MessageBox( NULL, "Failed To Create DDS Texture", pDetails, 0 );
-		exit(1);
-	}
-
-	LPGGSURFACE pDDSSurface;
-	pTextureDDS->GetSurfaceLevel ( 0, &pDDSSurface );
-	if ( pDDSSurface )
-	{
-		LPGGSURFACE pMasterSurface;
-		pTexture->GetSurfaceLevel ( 0, &pMasterSurface );
-		if ( pMasterSurface )
-		{
-			D3DXLoadSurfaceFromSurface ( pDDSSurface, NULL, NULL, pMasterSurface, NULL, NULL, D3DX_DEFAULT, 0 );
-			pMasterSurface->Release( );
-		}
-		pDDSSurface->Release( );
-	}
-
-	pTexture->Release( );
-	pTexture = NULL;
+	if (FAILED(D3DXCreateTexture(m_pD3D, iSizeU, iSizeV, 1, 0, GGFMT_DXT1, stagingPool, &pTextureDDS)))
+		return false;
+	LPGGSURFACE target = nullptr;
+	LPGGSURFACE source = nullptr;
+	hRes = pTextureDDS->GetSurfaceLevel(0, &target);
+	if (SUCCEEDED(hRes)) hRes = pTexture->GetSurfaceLevel(0, &source);
+	if (SUCCEEDED(hRes)) hRes = D3DXLoadSurfaceFromSurface(target, nullptr, nullptr, source, nullptr, nullptr, D3DX_DEFAULT, 0);
+	SAFE_RELEASE(source);
+	SAFE_RELEASE(target);
+	SAFE_RELEASE(pTexture);
+	if (FAILED(hRes)) return false;
 	#endif
+	return pTextureDDS != nullptr;
 }
 
-void LMTexture::SaveTexture( char* pNewFilename )
+bool LMTexture::SaveTexture( char* pNewFilename )
 {
 	#ifdef DX11
 	// save managed texture to file
@@ -501,57 +453,12 @@ void LMTexture::SaveTexture( char* pNewFilename )
 	}
 	strcpy_s( pFilename, 255, pNewFilename );
 	HRESULT hRes = D3DX11SaveTextureToFile( m_pImmediateContext, pTextureDDS, DestFormat, pFilename );
-	if ( FAILED ( hRes ) )
-	{
-		char pDetails[512];
-		strcpy ( pDetails, "Failed To Save DDS Texture" );
-		MessageBox( NULL, "Save DDS Error", pDetails, 0 );
-		exit(1);
-		return;
-	}
-
-	/* not needed now, lightmapper terminated at end
-	// and to ensure system memory freed, recreate pTextureDDS as a video memory texture
-	bool bCopiedToVideoMemorySuccessfully = false;
-	LPGGTEXTURE pOldDDSTexture = pTextureDDS;
-	LPGGTEXTURE pNewVideoDDS = NULL;
-	D3DXCreateTexture ( m_pD3D, iSizeU, iSizeV, 1, 0, GGFMT_DXT1, D3DPOOL_DEFAULT, &pNewVideoDDS );
-	if ( pNewVideoDDS )
-	{
-		LPGGSURFACE pDstSurface;
-		pNewVideoDDS->GetSurfaceLevel ( 0, &pDstSurface );
-		if ( pDstSurface )
-		{
-			LPGGSURFACE pSrcSurface;
-			pTextureDDS->GetSurfaceLevel ( 0, &pSrcSurface );
-			if ( pSrcSurface )
-			{
-				HRESULT hRes = D3DXLoadSurfaceFromSurface ( pDstSurface, NULL, NULL, pSrcSurface, NULL, NULL, D3DX_DEFAULT, 0 );
-				if ( hRes==S_OK ) bCopiedToVideoMemorySuccessfully = true;
-				pSrcSurface->Release( );
-			}
-			pDstSurface->Release( );
-		}
-	}
-	if ( bCopiedToVideoMemorySuccessfully==true )
-	{
-		// replace system memory texture with video memory texture, then remove system memory texture
-		pTextureDDS = pNewVideoDDS;
-		SAFE_RELEASE ( pOldDDSTexture );
-	}
-	*/
+	return SUCCEEDED(hRes);
 	#else
-	// save managed texture to file
-	strcpy_s( pFilename, 255, pNewFilename );
-	switch( g_iLightmapFileFormat )
-	{
-		case 0: D3DXSaveTextureToFile( pFilename, D3DXIFF_PNG, pTextureDDS, NULL ); break;
-		case 1: D3DXSaveTextureToFile( pFilename, D3DXIFF_DDS, pTextureDDS, NULL ); break;
-		case 2: D3DXSaveTextureToFile( pFilename, D3DXIFF_BMP, pTextureDDS, NULL ); break;
-		default: D3DXSaveTextureToFile( pFilename, D3DXIFF_PNG, pTextureDDS, NULL ); break;
-	}
+	strcpy_s(pFilename, 255, pNewFilename);
+	const auto format = g_iLightmapFileFormat == 1 ? D3DXIFF_DDS : g_iLightmapFileFormat == 2 ? D3DXIFF_BMP : D3DXIFF_PNG;
+	if (FAILED(D3DXSaveTextureToFile(pFilename, format, pTextureDDS, nullptr))) return false;
 
-	// and to ensure system memory freed, recreate pTextureDDS as a video memory texture
 	bool bCopiedToVideoMemorySuccessfully = false;
 	LPGGTEXTURE pOldDDSTexture = pTextureDDS;
 	LPGGTEXTURE pNewVideoDDS = NULL;
@@ -565,11 +472,11 @@ void LMTexture::SaveTexture( char* pNewFilename )
 		}
 		else
 		{
-			LPGGSURFACE pDstSurface;
+			LPGGSURFACE pDstSurface = nullptr;
 			pNewVideoDDS->GetSurfaceLevel ( 0, &pDstSurface );
 			if ( pDstSurface )
 			{
-				LPGGSURFACE pSrcSurface;
+				LPGGSURFACE pSrcSurface = nullptr;
 				pTextureDDS->GetSurfaceLevel ( 0, &pSrcSurface );
 				if ( pSrcSurface )
 				{
@@ -589,6 +496,7 @@ void LMTexture::SaveTexture( char* pNewFilename )
 		pTextureDDS = pNewVideoDDS;
 		SAFE_RELEASE ( pOldDDSTexture );
 	}
+	return bCopiedToVideoMemorySuccessfully;
 	#endif
 }
 

@@ -102,6 +102,7 @@ BEGIN
     IDS_STRING139           "LM Get Light Map Last Number[%L%?LMGetLightMapLastNumber@@YAHXZ%"
     IDS_STRING140           "LM Build Light Maps Start%LFL%?LMBuildLightMapsStart@@YAXHMH@Z%Texture Size, Quality, Blur Radius"
     IDS_STRING141           "LM Build Light Maps Cycle[%L%?LMBuildLightMapsCycle@@YAHXZ%"
+    IDS_STRING142           "LM Get Bake Result[%L%?LMGetBakeResult@@YAHXZ%"
 END
 
 #endif    // English (United Kingdom) resources

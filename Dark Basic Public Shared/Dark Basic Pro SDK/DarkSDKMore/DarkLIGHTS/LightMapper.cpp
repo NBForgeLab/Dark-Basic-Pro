@@ -19,8 +19,10 @@
 #include "SharedData.h"
 #include "Thread.h"
 #include "LightMapperThread.h"
+#include "LMGlobal.h"
 #include "LMPolyGroup.h"
 #include <atomic>
+#include <filesystem>
 #include <cstring>
 #include <process.h>
 
@@ -291,17 +293,12 @@ DLLEXPORT void LMAddCollisionObject( sObject *pObject, int iTransparent )
 			float v1,v2,v3;
 			int dwIndex;
 			GGVECTOR3 vecVert;
-			if ( iTransparent > 0 )
-			{
-				if ( pMesh->dwTextureCount < 1 ) 
-				{
-					iTransparent = 0;
-				}
-			}
-
 			pAddStatus = "GetFVFOffsetMap";
-			sOffsetMap	pOffsetMap;
+			sOffsetMap pOffsetMap{};
 			GetFVFOffsetMap ( pMesh, &pOffsetMap );
+			const bool hasTexture = pMesh->dwTextureCount > 0 && pMesh->pTextures && pMesh->pTextures[0].pTexturesRef;
+			const bool useTransparency = darklights::UseTransparentFaces(
+				iTransparent, hasTexture, dwFVFSize, pOffsetMap.dwTU[0], pOffsetMap.dwTV[0] );
 
 			for ( int i = 0; i < iMax; i+=3 )
 			{
@@ -310,31 +307,40 @@ DLLEXPORT void LMAddCollisionObject( sObject *pObject, int iTransparent )
 				vecVert.x = *( (float*) ( pVertexData + dwIndex )     );
 				vecVert.y = *( (float*) ( pVertexData + dwIndex + 4 ) );
 				vecVert.z = *( (float*) ( pVertexData + dwIndex + 8 ) );
-				u1 = *( (float*) ( pVertexData + dwIndex + pOffsetMap.dwTU[0]*4 ) );
-				v1 = *( (float*) ( pVertexData + dwIndex + pOffsetMap.dwTV[0]*4 ) );
+				if ( useTransparency )
+				{
+					u1 = *( (float*) ( pVertexData + dwIndex + pOffsetMap.dwTU[0]*4 ) );
+					v1 = *( (float*) ( pVertexData + dwIndex + pOffsetMap.dwTV[0]*4 ) );
+				}
 				GGVec3TransformCoord( &vecVert, &vecVert, &pObject->ppFrameList [ iFrame ]->matAbsoluteWorld );
 				p1.x = vecVert.x; p1.y = vecVert.y; p1.z = vecVert.z;
 				if ( iNumIndices > 0 ) dwIndex = *(pIndices + i + 1)*dwFVFSize; else dwIndex = (i+1)*dwFVFSize;
 				vecVert.x = *( (float*) ( pVertexData + dwIndex )     );
 				vecVert.y = *( (float*) ( pVertexData + dwIndex + 4 ) );
 				vecVert.z = *( (float*) ( pVertexData + dwIndex + 8 ) );
-				u2 = *( (float*) ( pVertexData + dwIndex + pOffsetMap.dwTU[0]*4 ) );
-				v2 = *( (float*) ( pVertexData + dwIndex + pOffsetMap.dwTV[0]*4 ) );
+				if ( useTransparency )
+				{
+					u2 = *( (float*) ( pVertexData + dwIndex + pOffsetMap.dwTU[0]*4 ) );
+					v2 = *( (float*) ( pVertexData + dwIndex + pOffsetMap.dwTV[0]*4 ) );
+				}
 				GGVec3TransformCoord( &vecVert, &vecVert, &pObject->ppFrameList [ iFrame ]->matAbsoluteWorld );
 				p2.x = vecVert.x; p2.y = vecVert.y; p2.z = vecVert.z;
 				if ( iNumIndices > 0 ) dwIndex = *(pIndices + i + 2)*dwFVFSize; else dwIndex = (i+2)*dwFVFSize;
 				vecVert.x = *( (float*) ( pVertexData + dwIndex )     );
 				vecVert.y = *( (float*) ( pVertexData + dwIndex + 4 ) );
 				vecVert.z = *( (float*) ( pVertexData + dwIndex + 8 ) );
-				u3 = *( (float*) ( pVertexData + dwIndex + pOffsetMap.dwTU[0]*4 ) );
-				v3 = *( (float*) ( pVertexData + dwIndex + pOffsetMap.dwTV[0]*4 ) );
+				if ( useTransparency )
+				{
+					u3 = *( (float*) ( pVertexData + dwIndex + pOffsetMap.dwTU[0]*4 ) );
+					v3 = *( (float*) ( pVertexData + dwIndex + pOffsetMap.dwTV[0]*4 ) );
+				}
 				GGVec3TransformCoord( &vecVert, &vecVert, &pObject->ppFrameList [ iFrame ]->matAbsoluteWorld );
 				p3.x = vecVert.x; p3.y = vecVert.y; p3.z = vecVert.z;
 
 				TreeFaceLightmapper* aFace;
 				bool bValid;
 			
-				if ( iTransparent > 0 ) 
+				if ( useTransparency )
 				{
 					pAddStatus = "TransparentFace";
 					aFace = new TransparentFace( );
@@ -777,12 +783,35 @@ DLLEXPORT void LMSetLightMapFolder ( LPSTR pInString )
 #pragma warning ( default : 4312 )
 }
 
+static void BeginBake()
+{
+	if ( pLMThread )
+	{
+		pLMThread->Join();
+		delete pLMThread;
+		pLMThread = nullptr;
+	}
+	delete g_pShared;
+	g_pShared = new SharedData();
+	bLightmapInProgress = true;
+}
+
+static void FinishBakeWork()
+{
+	bLightmapInProgress = false;
+	g_pShared->SetComplete(true);
+}
+
 DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iNumThreads )
 {
-	CheckLMInit( );
-	if ( CheckInProgress( ) ) return;
-	bLightmapInProgress = true;
+	CheckLMInit();
+	if ( CheckInProgress() ) return;
+	BeginBake();
+	RunBake(iTexSize, fQuality, iBlur, iNumThreads);
+}
 
+static void RunBake( int iTexSize, float fQuality, int iBlur, int iNumThreads )
+{
 	if ( iBlur < 0 ) iBlur = 0;
 	if ( iBlur > 3 ) iBlur = 3;
 
@@ -820,9 +849,9 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 	}
 	if ( !pLMTextureList )
 	{
-		if ( g_pShared ) g_pShared->SetStatus( "Out Of Memory Creating Light Map Texture", 100 );
-		bLightmapInProgress = false;
-		if ( g_pShared ) g_pShared->SetComplete( true );
+		g_pShared->SetStatus( "Out Of Memory Creating Light Map Texture", 100 );
+		g_pShared->Fail();
+		FinishBakeWork();
 		return;
 	}
 	pLMTextureList->pNextLMTex = 0;
@@ -836,12 +865,10 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 		iCurrentObject++;
 
 		// can cancel this loop manually by detecting the ESCAPE key
-		short sExitEarlyKey = GetAsyncKeyState(VK_ESCAPE);
-		if ( sExitEarlyKey!=0 )
+		if ( darklights::CancelRequested() )
 		{
 			// exit lightmapping early
-			bLightmapInProgress = false;
-			if ( g_pShared ) g_pShared->SetComplete( true );
+			FinishBakeWork();
 			return;
 		}
 
@@ -851,8 +878,7 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 			g_pShared->SetStatus( pInfoStr, (48.0f*iCurrentObject)/iTotalLMObjects );
 			if ( g_pShared->GetTerminate( ) ) 
 			{
-				bLightmapInProgress = false;
-				g_pShared->SetComplete( true );
+				FinishBakeWork();
 				return;
 			}
 		}
@@ -929,14 +955,19 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 		{
 			//Multi Threaded
 			HANDLE pSemaphore = CreateSemaphore( NULL, iNumThreads, iNumThreads, NULL );
+			if ( !pSemaphore )
+			{
+				g_pShared->Fail();
+				FinishBakeWork();
+				return;
+			}
 			bool bCancelled = false;
 			while ( pLMObject )
 			{
 				iCurrentObject++;
 
 				// can cancel this loop manually by detecting the ESCAPE key
-				short sExitEarlyKey = GetAsyncKeyState(VK_ESCAPE);
-				if ( sExitEarlyKey!=0 )
+				if ( darklights::CancelRequested() )
 				{
 					bCancelled = true;
 					if ( g_pShared ) g_pShared->SetTerminate( true );
@@ -959,12 +990,17 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 					DWORD dwResult = WaitForSingleObject( pSemaphore, INFINITE );
 					if ( dwResult != WAIT_OBJECT_0 )
 					{
-						MessageBox( NULL, "Multithreading Error", "Lightmapping Error", 0 );
-						exit(-1);
+						g_pShared->Fail();
+						break;
 					}
 
 					pLMObject->SetLocalValues( pLightList, &cColTree, iBlur, pSemaphore );
-					pLMObject->Start( );
+					if ( !pLMObject->Start() )
+					{
+						ReleaseSemaphore(pSemaphore, 1, nullptr);
+						g_pShared->Fail();
+						break;
+					}
 				}
 
 				pLMObject = pLMObject->pNextObject;
@@ -1005,12 +1041,10 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 				iCurrentObject++;
 
 				// can cancel this loop manually by detecting the ESCAPE key
-				short sExitEarlyKey = GetAsyncKeyState(VK_ESCAPE);
-				if ( sExitEarlyKey!=0 )
+				if ( darklights::CancelRequested() )
 				{
 					// exit lightmapping early
-					bLightmapInProgress = false;
-					if ( g_pShared ) g_pShared->SetComplete( true );
+					FinishBakeWork();
 					return;
 				}
 
@@ -1020,8 +1054,7 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 					g_pShared->SetStatus( pInfoStr, (48.0f*iCurrentObject)/iTotalLMObjects + 48 );
 					if ( g_pShared->GetTerminate( ) ) 
 					{
-						bLightmapInProgress = false;
-						g_pShared->SetComplete( true );
+						FinishBakeWork();
 						return;
 					}
 				}
@@ -1038,8 +1071,7 @@ DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iN
 	}
 
 	// Clear in-progress flag before advertising completion so LMReset / subsequent runs see consistent state.
-	bLightmapInProgress = false;
-	if ( g_pShared ) g_pShared->SetComplete( true );
+	FinishBakeWork();
 }
 
 DLLEXPORT void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur )
@@ -1053,16 +1085,7 @@ DLLEXPORT void LMBuildLightMapsThread( int iTexSize, float fQuality, int iBlur, 
 
 	if ( CheckInProgress( ) ) return;
 
-	if ( pLMThread )
-	{
-		if ( g_pShared ) g_pShared->SetTerminate( true );
-		pLMThread->Join( );
-		delete pLMThread;
-		pLMThread = 0;
-	}
-
-	if ( g_pShared ) delete g_pShared;
-	g_pShared = new SharedData( );
+	BeginBake();
 
 	if ( iNumThreads < 0 )
 	{
@@ -1077,7 +1100,11 @@ DLLEXPORT void LMBuildLightMapsThread( int iTexSize, float fQuality, int iBlur, 
 	pLMThread->iBlur = iBlur;
 	pLMThread->iNumThreads = iNumThreads;
 
-	pLMThread->Start( );
+	if ( !pLMThread->Start() )
+	{
+		g_pShared->Fail();
+		FinishBakeWork();
+	}
 }
 
 DLLEXPORT void LMBuildLightMapsThread( int iTexSize, float fQuality, int iBlur )
@@ -1089,16 +1116,12 @@ DLLEXPORT void LMBuildLightMapsStart( int iTexSize, float fQuality, int iBlur )
 {
 	CheckLMInit( );
 	if ( CheckInProgress( ) ) return;
-	bLightmapInProgress = true;
+	BeginBake();
 
 	if ( iBlur < 0 ) iBlur = 0;
 	if ( iBlur > 3 ) iBlur = 3;
 	LMPolyGroup::SetPixelBorder( iBlur + 1 );
 
-	if ( g_pShared ) delete g_pShared;
-	g_pShared = new SharedData( );
-
-	if ( g_pShared ) g_pShared->SetComplete( false );
 	if ( g_pShared ) g_pShared->SetStatus( "Starting Light Mapper...", 0 );
 
 	if ( fQuality < 0.00001f ) fQuality = 0.00001f;
@@ -1126,9 +1149,9 @@ DLLEXPORT void LMBuildLightMapsStart( int iTexSize, float fQuality, int iBlur )
 	}
 	if ( !pLMTextureList )
 	{
-		if ( g_pShared ) g_pShared->SetStatus( "Out Of Memory Creating Light Map Texture", 100 );
-		bLightmapInProgress = false;
-		if ( g_pShared ) g_pShared->SetComplete( true );
+		g_pShared->SetStatus( "Out Of Memory Creating Light Map Texture", 100 );
+		g_pShared->Fail();
+		FinishBakeWork();
 		g_iBuildLightMapsCycleMode = 99;
 		return;
 	}
@@ -1156,11 +1179,10 @@ DLLEXPORT int LMBuildLightMapsCycle( void )
 				g_iBuildLightMapsCycleCurrentObject++;
 
 				// can cancel this loop manually by detecting the ESCAPE key
-				short sExitEarlyKey = GetAsyncKeyState(VK_ESCAPE);
-				if ( sExitEarlyKey!=0 )
+				if ( darklights::CancelRequested() )
 				{
 					// exit lightmapping early
-					bLightmapInProgress = false;
+					FinishBakeWork();
 					g_iBuildLightMapsCycleMode = 99;
 					return 0;
 				}
@@ -1172,8 +1194,7 @@ DLLEXPORT int LMBuildLightMapsCycle( void )
 					g_pShared->SetStatus( pInfoStr, (48.0f*g_iBuildLightMapsCycleCurrentObject)/iTotalLMObjects );
 					if ( g_pShared->GetTerminate( ) ) 
 					{
-						bLightmapInProgress = false;
-						g_pShared->SetComplete( true );
+						FinishBakeWork();
 						g_iBuildLightMapsCycleMode = 99;
 						return 0;
 					}
@@ -1257,11 +1278,10 @@ DLLEXPORT int LMBuildLightMapsCycle( void )
 				g_iBuildLightMapsCycleCurrentObject++;
 
 				// can cancel this loop manually by detecting the ESCAPE key
-				short sExitEarlyKey = GetAsyncKeyState(VK_ESCAPE);
-				if ( sExitEarlyKey!=0 )
+				if ( darklights::CancelRequested() )
 				{
 					// exit lightmapping early
-					bLightmapInProgress = false;
+					FinishBakeWork();
 					g_iBuildLightMapsCycleMode = 99;
 					return 0;
 				}
@@ -1273,8 +1293,7 @@ DLLEXPORT int LMBuildLightMapsCycle( void )
 					g_pShared->SetStatus( pInfoStr, (48.0f*g_iBuildLightMapsCycleCurrentObject)/iTotalLMObjects + 48 );
 					if ( g_pShared->GetTerminate( ) ) 
 					{
-						bLightmapInProgress = false;
-						g_pShared->SetComplete( true );
+						FinishBakeWork();
 						g_iBuildLightMapsCycleMode = 99;
 						return 0;
 					}
@@ -1291,8 +1310,8 @@ DLLEXPORT int LMBuildLightMapsCycle( void )
 			else
 			{
 				// carried on below (complete light maps)
-				if ( g_pShared ) g_pShared->SetComplete( true );
-				if ( g_pShared ) g_pShared->SetStatus( "Saving lightmaps", 100.0f );
+				g_pShared->SetStatus( "Saving lightmaps", 100.0f );
+				FinishBakeWork();
 				g_iBuildLightMapsCycleMode = 99;
 			}
 			break;
@@ -1306,117 +1325,62 @@ DLLEXPORT int LMBuildLightMapsCycle( void )
 	return iCompleteFlag;
 }
 
+DLLEXPORT int LMGetBakeResult()
+{
+	CheckLMInit();
+	return g_pShared ? static_cast<int>(g_pShared->Result()) : 0;
+}
+
 DLLEXPORT void LMCompleteLightMaps( )
 {
-	// Must be called from primary thread to avoid multithread issues with Direct X
-	// only when all thread activity ceased
-	if ( g_pShared==NULL || (g_pShared && g_pShared->GetComplete()==true ) )
+	CheckLMInit();
+	if ( !g_pShared || !g_pShared->GetComplete() || g_pShared->Result() != BakeResult::Pending ) return;
+
+	// The render thread owns Direct3D. Leave the process working directory untouched.
+	std::error_code error;
+	if ( szLightmapFolderName[0] )
 	{
-		// fill the textures with light
-		char pInfoStr[256];
-		int iTexSize = g_iTexSize;
-		if ( pLMThread ) iTexSize = pLMThread->iTexSize;
-		LMTexture *pLMTexture = pLMTextureList;
-		char filename[256];
-
-		char szRoot [ 256 ];
-		GetCurrentDirectory( 256, szRoot );
-
-		char szFolder [ 64 ];
-
-		// ensure lightmap folder is relative to current root folder
-		if ( strnicmp ( szRoot, szLightmapFolderName, strlen(szRoot) )==NULL )
+		std::filesystem::create_directories(szLightmapFolderName, error);
+		if ( error )
 		{
-			strcpy ( szLightmapFolderName, szLightmapFolderName+strlen(szRoot)+1 );
+			g_pShared->Fail();
+			return;
 		}
-
-		char* szLast = szLightmapFolderName;
-		char* szSlash = strchr( szLightmapFolderName, '\\' );
-
-		while ( szSlash )
-		{
-			strncpy_s( szFolder, 64, szLast, (szSlash - szLast) );
-			if ( strlen ( szFolder ) > 0 )
-			{
-				if ( !SetCurrentDirectory( szFolder ) )
-				{
-					CreateDirectory( szFolder, NULL );
-					if ( !SetCurrentDirectory( szFolder ) ) 
-					{
-						MessageBox( NULL, "Invalid lightmap folder location, could not create directory", "Lightmapper Error", 0 );
-						return;
-					}
-				}
-			}
-			szLast = szSlash+1;
-			szSlash = strchr( szLast, '\\' );
-		}
-
-		SetCurrentDirectory( szRoot );
-
-		pLMTexture = pLMTextureList;
-
-		char szExtension [ 5 ];
-		switch( g_iLightmapFileFormat )
-		{
-			case 0: strcpy_s( szExtension, 5, "png" ); break;
-			case 1: strcpy_s( szExtension, 5, "dds" ); break;
-			case 2: strcpy_s( szExtension, 5, "bmp" ); break;
-			default: strcpy_s( szExtension, 5, "png" ); break;
-		}
-
-		while ( pLMTexture )
-		{
-			if ( !pLMTexture->IsEmpty( ) )
-			{
-				if ( g_pShared ) 
-				{
-					sprintf_s( pInfoStr, 255, "Saving Textures [%d]", g_iLightmapFileNumber );
-					g_pShared->SetStatus( pInfoStr, 99 );
-					if ( g_pShared->GetTerminate( ) ) 
-					{
-						bLightmapInProgress = false;
-						g_pShared->SetComplete( true );
-						return;
-					}
-				}
-
-				//calculate Lumel values
-				pLMTexture->CopyToTexture( );
-				sprintf_s( filename, 255, "%s%s%d.%s", szLightmapFolderName, szLightmapName, g_iLightmapFileNumber, szExtension );
-				g_iLightmapFileNumber++;
-				pLMTexture->SaveTexture( filename );
-
-				// U75 - FPGC - 121209 - surely we can now remove the DDS from managed memory if the file has been created
-				// otherwise we build up potentially hundreds of DDS textures in managed memory!!
-				// 190714 - but not if we want to SEE this light map!!!
-				//SAFE_RELEASE ( pLMTexture->pTextureDDS );
-			}
-
-			pLMTexture = pLMTexture->pNextLMTex;
-		}
-
-		// apply the textures to the dbpro objects
-		LMObject *pLMObject = pLMObjectList;
-		while ( pLMObject )
-		{
-			pLMObject->CalculateVertexUV( iTexSize, iTexSize );
-			pLMObject->UpdateObject( iBlendMode );
-			pLMObject = pLMObject->pNextObject;
-		}
-
-		// now convert to tri-only to store unique UV refs for each vertex and 
-		// apply the UV data stored in poly list to original LM objects
-		pLMObject = pLMObjectList;
-		while ( pLMObject )
-		{
-			pLMObject->CreateTriOnlyAndApplyUVData();
-			pLMObject = pLMObject->pNextObject;
-		}
-
-		// finished lightmapping for this process
-		bLightmapInProgress = false;
 	}
+
+	const char* extension = g_iLightmapFileFormat == 1 ? "dds" : g_iLightmapFileFormat == 2 ? "bmp" : "png";
+	for ( LMTexture* texture = pLMTextureList; texture; texture = texture->pNextLMTex )
+	{
+		if ( texture->IsEmpty() ) continue;
+		if ( darklights::CancelRequested() ) return;
+		char status[64];
+		sprintf_s(status, "Saving Textures [%d]", g_iLightmapFileNumber);
+		g_pShared->SetStatus(status, 99);
+		char filename[255];
+		const size_t folderLength = strlen(szLightmapFolderName);
+		const char* separator = folderLength && !strchr("\\/", szLightmapFolderName[folderLength-1]) ? "\\" : "";
+		if ( _snprintf_s(filename, sizeof(filename), _TRUNCATE, "%s%s%s%d.%s",
+			szLightmapFolderName, separator, szLightmapName, g_iLightmapFileNumber, extension) < 0 ||
+			!texture->CopyToTexture() || !texture->SaveTexture(filename) )
+		{
+			g_pShared->Fail();
+			return;
+		}
+		++g_iLightmapFileNumber;
+	}
+
+	if ( darklights::CancelRequested() ) return;
+	for ( LMObject* object = pLMObjectList; object; object = object->pNextObject )
+	{
+		object->CalculateVertexUV(g_iTexSize, g_iTexSize);
+		object->UpdateObject(iBlendMode);
+	}
+	for ( LMObject* object = pLMObjectList; object; object = object->pNextObject )
+		object->CreateTriOnlyAndApplyUVData();
+	// The committed meshes now hold these texture references.
+	for (LMTexture* texture = pLMTextureList; texture; texture = texture->pNextLMTex)
+		texture->pTextureDDS = nullptr;
+	g_pShared->MarkSaved();
 }
 
 DLLEXPORT void LMTerminateThread( )

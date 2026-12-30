@@ -4,7 +4,7 @@
 #include "Thread.h"
 #include <time.h>
 
-DLLEXPORT extern void LMBuildLightMaps( int iTexSize, float fQuality, int iBlur, int iNumThreads );
+static void RunBake( int iTexSize, float fQuality, int iBlur, int iNumThreads );
 
 class LightMapperThread : public Thread
 {
@@ -28,7 +28,7 @@ public:
 unsigned LightMapperThread::Run( )
 {
 	srand( (unsigned int) time(0) );
-	LMBuildLightMaps( iTexSize, fQuality, iBlur, iNumThreads );
+	RunBake( iTexSize, fQuality, iBlur, iNumThreads );
 
 	return 0;
 }

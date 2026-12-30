@@ -501,6 +501,13 @@ static DbpStatus READ_FILEMAP_STRING_2_Invoke(const DbpCallContext* ctx,
     ret->as.str = static_cast<DbpStringHandle>(ReadFilemapString((ctx ? ctx->oldDestStr : 0), args[0].as.str));
     return kDbpOk;
 }
+static DbpStatus FILE_CONTENT_HASH_Invoke(const DbpCallContext* ctx,
+                                    const DbpValue* args,
+                                    DbpValue* ret) {
+    ret->type = kDbpString;
+    ret->as.str = static_cast<DbpStringHandle>(FileContentHash((ctx ? ctx->oldDestStr : 0), args[0].as.str));
+    return kDbpOk;
+}
 static const DbpPluginDescriptor kFileDescriptor = {
     DBP_PLUGIN_ABI_MAGIC,
     DBP_PLUGIN_ABI_VERSION,

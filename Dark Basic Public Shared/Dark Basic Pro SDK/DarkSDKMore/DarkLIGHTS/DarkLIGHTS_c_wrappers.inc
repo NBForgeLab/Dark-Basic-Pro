@@ -7,12 +7,20 @@
 // values into integer slots travel as bit patterns.
 // Requires DbpPluginAbi.h to be included BEFORE this file (the
 // owning .cpp includes it via its own relative path).
+#include <cstdint>
+#include <cstring>
+
+static inline float DbpDwordToFloat(uint32_t bits) {
+    float value = 0.0f;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
 
 // Forward declarations for overloads the wrapper TU cannot otherwise name (sibling headers, harvested definitions). Each selected overload gets its own declaration.
+DWORD LMGetPercent_DBP();
 LPSTR LMGetStatus_DBP(DWORD_PTR);
-extern void LMBuildLightMaps(int, float, int, int);
-float LMGetPercent();
 int LMBuildLightMapsCycle();
+int LMGetBakeResult();
 int LMGetComplete();
 int LMGetLightMapLastNumber();
 void LMAddCollisionObject(int);
@@ -30,6 +38,7 @@ void LMAddTransparentCollisionObject(int, int);
 void LMBoostCurvedSurfaceQuality(float, float);
 void LMBuildCollisionData();
 void LMBuildLightMaps(int, float, int);
+void LMBuildLightMaps(int, float, int, int);
 void LMBuildLightMapsStart(int, float, int);
 void LMBuildLightMapsThread(int, float, int);
 void LMBuildLightMapsThread(int, float, int, int);
@@ -191,7 +200,7 @@ static DbpStatus LM_Get_Percent_Invoke(const DbpCallContext* ctx,
     (void)ctx;
     (void)args;
     ret->type = kDbpFloat32;
-    ret->as.f32 = static_cast<float>(LMGetPercent());
+    ret->as.f32 = DbpDwordToFloat(LMGetPercent_DBP());
     return kDbpOk;
 }
 static DbpStatus LM_Get_Status_Invoke(const DbpCallContext* ctx,
@@ -199,8 +208,7 @@ static DbpStatus LM_Get_Status_Invoke(const DbpCallContext* ctx,
                                     DbpValue* ret) {
     (void)args;
     ret->type = kDbpString;
-    ret->as.str = reinterpret_cast<DbpStringHandle>(
-        LMGetStatus_DBP(ctx ? ctx->oldDestStr : 0));
+    ret->as.str = reinterpret_cast<DbpStringHandle>(LMGetStatus_DBP((ctx ? ctx->oldDestStr : 0)));
     return kDbpOk;
 }
 static DbpStatus LM_Get_Complete_Invoke(const DbpCallContext* ctx,
@@ -391,6 +399,15 @@ static DbpStatus LM_Build_Light_Maps_Cycle_Invoke(const DbpCallContext* ctx,
     (void)args;
     ret->type = kDbpInt32;
     ret->as.i32 = static_cast<int32_t>(LMBuildLightMapsCycle());
+    return kDbpOk;
+}
+static DbpStatus LM_Get_Bake_Result_Invoke(const DbpCallContext* ctx,
+                                    const DbpValue* args,
+                                    DbpValue* ret) {
+    (void)ctx;
+    (void)args;
+    ret->type = kDbpInt32;
+    ret->as.i32 = static_cast<int32_t>(LMGetBakeResult());
     return kDbpOk;
 }
 static const DbpPluginDescriptor kDarkLIGHTSDescriptor = {

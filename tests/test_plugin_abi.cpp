@@ -528,7 +528,7 @@ TEST(PluginDescriptorLiveTest, FilePluginExposesV1Descriptor) {
     ASSERT_NE(desc, nullptr);
     EXPECT_EQ(Dbp_ValidateDescriptor(desc), nullptr);
     EXPECT_STREQ(desc->pluginName, "File");
-    EXPECT_EQ(desc->commandCount, 61u);
+    EXPECT_EQ(desc->commandCount, 62u);
 
     dbp::plugin::PluginManager mgr;
     ASSERT_TRUE(mgr.RegisterDescriptor("DBProFileDebug.dll", desc).has_value());
@@ -960,7 +960,7 @@ TEST(PluginDescriptorLiveTest, DarkLightsPluginExposesV1Descriptor) {
     ASSERT_NE(desc, nullptr);
     EXPECT_EQ(Dbp_ValidateDescriptor(desc), nullptr);
     EXPECT_STREQ(desc->pluginName, "DarkLIGHTS");
-    EXPECT_EQ(desc->commandCount, 41u);
+    EXPECT_EQ(desc->commandCount, 42u);
 
     dbp::plugin::PluginManager mgr;
     ASSERT_TRUE(mgr.RegisterDescriptor("LightMapper.dll", desc).has_value());

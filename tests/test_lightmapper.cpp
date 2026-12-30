@@ -23,6 +23,26 @@
 
 #include "DBOData.h"
 #include "globstruct.h"
+#include "../Dark Basic Public Shared/Dark Basic Pro SDK/DarkSDKMore/DarkLIGHTS/LMGlobal.h"
+
+TEST(LightMapperX64Test, EscapeCancellationRequiresKeyCurrentlyDown) {
+    EXPECT_FALSE(darklights::EscapeDown(0));
+    EXPECT_FALSE(darklights::EscapeDown(1)); // A previous key press, already released.
+    EXPECT_TRUE(darklights::EscapeDown(static_cast<SHORT>(0x8000)));
+    EXPECT_TRUE(darklights::EscapeDown(static_cast<SHORT>(0x8001)));
+}
+
+TEST(LightMapperX64Test, TransparentCollisionIsDecidedPerMesh) {
+    for (int mode : {1, 2, 3}) {
+        EXPECT_FALSE(darklights::UseTransparentFaces(mode, false, 32, 6, 7));
+        EXPECT_TRUE(darklights::UseTransparentFaces(mode, true, 32, 6, 7));
+        EXPECT_FALSE(darklights::UseTransparentFaces(mode, true, 32, 0, 0));
+        EXPECT_FALSE(darklights::UseTransparentFaces(mode, true, 32, 7, 8));
+        EXPECT_TRUE(darklights::UseTransparentFaces(mode, true, 32, 6, 7));
+    }
+    int opaque = 0;
+    EXPECT_FALSE(darklights::UseTransparentFaces(opaque, true, 32, 6, 7));
+}
 
 namespace fs = std::filesystem;
 
@@ -367,6 +387,38 @@ struct LightMapperFixture {
         if (hB3D) FreeLibrary(hB3D);
     }
 };
+
+TEST(LightMapperX64Test, BakeResultSeparatesPollingFromCommitAndCancellation) {
+    LightMapperFixture fx;
+    ASSERT_TRUE(fx.Load());
+    const auto start = reinterpret_cast<void(*)()>(GetProcAddress(fx.hLM, "?LMStart@@YAXXZ"));
+    const auto reset = reinterpret_cast<void(*)()>(GetProcAddress(fx.hLM, "?LMReset@@YAXXZ"));
+    const auto build = reinterpret_cast<void(*)(int,float,int,int)>(GetProcAddress(fx.hLM, "?LMBuildLightMapsThread@@YAXHMHH@Z"));
+    const auto poll = reinterpret_cast<int(*)()>(GetProcAddress(fx.hLM, "?LMGetComplete@@YAHXZ"));
+    const auto result = reinterpret_cast<int(*)()>(GetProcAddress(fx.hLM, "?LMGetBakeResult@@YAHXZ"));
+    const auto cancel = reinterpret_cast<void(*)()>(GetProcAddress(fx.hLM, "?LMTerminateThread@@YAXXZ"));
+    const auto finish = reinterpret_cast<void(*)()>(GetProcAddress(fx.hLM, "?LMCompleteLightMaps@@YAXXZ"));
+    const auto setFolder = reinterpret_cast<void(*)(char*)>(GetProcAddress(fx.hLM, "?LMSetLightMapFolder@@YAXPEAD@Z"));
+    ASSERT_TRUE(start && reset && build && poll && cancel && finish && setFolder);
+    ASSERT_NE(result, nullptr);
+    for (int expected : {-1, -2, 1}) {
+        start();
+        EXPECT_EQ(result(), 0);
+        char current[] = ".\\";
+        char invalid[] = "<invalid>\\";
+        setFolder(expected == -2 ? invalid : current);
+        build(32, 1.0f, 1, 2);
+        for (int i = 0; !poll() && i < 5000; ++i) Sleep(1);
+        ASSERT_TRUE(poll());
+        EXPECT_EQ(result(), 0);
+        if (expected == -1) cancel();
+        finish();
+        EXPECT_EQ(result(), expected);
+        EXPECT_TRUE(poll());
+        reset();
+        EXPECT_EQ(result(), 0);
+    }
+}
 
 TEST(LightMapperX64Test, LMGetStatusFreesOldDestStrAndMatchesStringTable) {
     LightMapperFixture fx;

@@ -41,6 +41,7 @@ endif()
 target_link_libraries(dbp_plugin_file PRIVATE
     user32
     gdi32
+    bcrypt
     advapi32
 )
 
